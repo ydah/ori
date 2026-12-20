@@ -25,7 +25,9 @@ jobs:
       - run: bundle exec rake parser compile test
       - run: bundle exec exe/ori test test/fixtures/ok/calc_grammar.ori
       - name: Check reference grammars
-        run: bundle exec exe/ori grammar check --strict test/fixtures/lang/*.ori test/fixtures/ok/json.ori test/fixtures/v1/extends.ori
+        run: |
+          bundle exec exe/ori grammar check --strict test/fixtures/lang/*.ori test/fixtures/lr/*.ori test/fixtures/ok/json.ori test/fixtures/v1/extends.ori
+          bundle exec exe/ori grammar messages test/fixtures/lr/calc.ori
       - run: bundle exec rake build
       - run: bundle exec make check diagram asan
       - run: N=500 ruby tools/fuzz.rb

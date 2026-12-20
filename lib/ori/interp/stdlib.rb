@@ -65,7 +65,7 @@ module Ori
       when Source then "Source"
       when Range then "Span"
       when Diagnostic then "Diagnostic"
-      when PEG::Parser then "Parser"
+      when PEG::Parser, LR::Parser then "Parser"
       when PEG::ParseError then "ParseError"
       when CST::Syntax then "Syntax"
       when CST::Tree then "SyntaxTree"
@@ -113,7 +113,7 @@ module Ori
         when "render" then return builtin { v.render }
         end
       when PEG::Grammar then return v.parser(name)
-      when PEG::Parser
+      when PEG::Parser, LR::Parser
         if %w[parse parse_source parse_partial parse_tree trace].include?(name)
           return builtin { |src| v.public_send(name, src) }
         end

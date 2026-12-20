@@ -84,6 +84,7 @@ module Ori
         stack = [top]
         pending = []
         owner = nil
+        owner_at = 0
         pos = 0
         line_end = nil
         events.each do |event|
@@ -97,14 +98,18 @@ module Ori
             parent.fresh = false
             stack << draft
           when :close
-            stack.pop
+            draft = stack.pop
+            # A node that holds no token gives its trivia back, so it stays empty wherever the
+            # parser happened to close it.
+            pending = draft.children.slice!(0..) + pending if draft.fresh
           when :trivia
             width = event[2]
             if owner && line_end == pos
               # The trivia up to the end of the line belongs to the previous token.
               newline = @text.byteslice(pos, width).byteindex("\n")
               head = newline ? newline + 1 : width
-              owner.children << token(event[1], pos, head)
+              owner.children.insert(owner_at, token(event[1], pos, head))
+              owner_at += 1
               line_end = newline ? nil : pos + head
               pending << token(event[1], pos + head, width - head) if head < width
             else
@@ -120,6 +125,7 @@ module Ori
             else
               stack.last.children << token(event[1], pos, event[2])
               owner = stack.last
+              owner_at = owner.children.size
               pos += event[2]
               line_end = pos
             end

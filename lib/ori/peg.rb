@@ -6,6 +6,7 @@ require_relative "peg/ir"
 require_relative "peg/session"
 require_relative "peg/reference_vm"
 require_relative "cst"
+require_relative "lr"
 
 module Ori
   module PEG
@@ -20,20 +21,52 @@ module Ori
     end
 
     class Grammar
-      attr_reader :diagnostics
+      attr_reader :diagnostics, :declaration
 
-      def initialize(declaration, source, interp = nil)
+      # attributes: those written on the grammar declaration, such as @backend(lr)
+      def initialize(declaration, source, interp = nil, attributes: [])
+        @declaration = declaration
+        @source = source
         @analysis = Analysis.new(declaration, source)
         @diagnostics = @analysis.diagnostics
         @interp = interp
+        backend = attributes.find { _1[0].value == "backend" }
+        @backend = backend&.[](1)&.children&.first&.then { _1.type == :ident ? _1.value : _1.value.to_s }
+        check_backend(backend) if backend
+        @parsers = {}
       end
+
+      def lr? = @backend == "lr"
+
+      def ir = @ir ||= IR.new(@analysis)
 
       def parser(name)
         rule = @analysis.rules[name]
         raise Interp::RuntimeError, "expected a public rule named `#{name}` with no parameters" unless rule && rule[1] && !rule[3]
         error = @diagnostics.find { _1.severity == :error }
         raise Interp::RuntimeError, error.message if error
-        Parser.new(@ir ||= IR.new(@analysis), name, @interp)
+        return Parser.new(ir, name, @interp) unless lr?
+        @parsers[name] ||= LR::Parser.new(self, LR::Compiler.new(@declaration, @analysis), name, @interp, @source.path)
+      end
+
+      private
+
+      def check_backend(attr)
+        unless %w[peg lr].include?(@backend)
+          return @diagnostics << Diagnostic.new(code: "E0408", message: "expected `@backend(peg)` or `@backend(lr)`", loc: attr.loc, source: @source)
+        end
+        return unless lr? && @diagnostics.none? { _1.severity == :error }
+        @analysis.rules.each_value do |rule|
+          next unless rule[1] && !rule[3]
+          compiler = LR::Compiler.new(@declaration, @analysis)
+          automaton = LR::Automaton.new(compiler.to_lrama(compiler.start(rule[2].value)))
+          next if automaton.conflicts.zero? || rule[0].children.any? { _1[0].value == "expect" }
+          @diagnostics << Diagnostic.new(code: "E0441", message: "rule `#{rule[2].value}` has #{automaton.conflicts} LR conflicts; " \
+                                         "run `ori grammar check` for counterexamples", loc: rule[2].loc, source: @source)
+        rescue LR::Error => e
+          @diagnostics << Diagnostic.new(code: e.code, message: e.message, loc: e.node.loc, source: @source)
+          break
+        end
       end
     end
 

@@ -23,7 +23,7 @@ module Ori
     result.ast.children.each do |node|
       decl = node.decl
       next unless decl.type == :grammar_decl
-      result.diagnostics.concat(PEG::Grammar.new(decl, result.source).diagnostics)
+      result.diagnostics.concat(PEG::Grammar.new(decl, result.source, attributes: node.attributes).diagnostics)
     end
     result.diagnostics.concat(Types::Checker.new(result.source).check(result.ast))
     result

@@ -1,0 +1,33 @@
+## Calc.expr
+EOF
+: expected an expression
+
+"-" EOF
+: expected an operand after `-`
+
+name EOF
+: expected `(` after the function name
+
+"(" EOF
+: expected an expression after `(`
+
+number number
+: expected an operator between the operands
+
+"(" number EOF
+: expected `)` to close the parenthesis
+
+number "*" EOF
+: expected an operand after the operator
+
+number "+" EOF
+: expected an operand after the operator
+
+number "-" EOF
+: expected an operand after the operator
+
+name "(" EOF
+: expected an argument or `)`
+
+name "(" number "," EOF
+: expected an argument after `,`

@@ -19,6 +19,8 @@ module Ori
         lsp                            Start the language server over stdin and stdout
         grammar check [--strict] [--json] [--emit-y] [--ll1] FILE...
                                        Check grammars as PEGs and, with Lrama, as CFGs
+        grammar messages [--update] FILE
+                                       Check the .messages file of @backend(lr) grammars
     TEXT
 
     def start(argv)
@@ -31,6 +33,7 @@ module Ori
         require_relative "grammar_check"
         return GrammarCheck.main(args.drop(1))
       end
+      return grammar_messages(args.drop(1)) if cmd == "grammar" && args.first == "messages"
       if cmd == "fmt"
         check = args.first == "--check"
         args.shift if check
@@ -65,6 +68,32 @@ module Ori
     rescue SystemStackError
       warn "error[E0900]: recursion limit exceeded"
       1
+    end
+
+    # Every state of an @backend(lr) parser where an error can be detected needs a message.
+    def grammar_messages(args)
+      update = !args.delete("--update").nil?
+      unless args.one?
+        warn "usage: ori grammar messages [--update] FILE"
+        return 2
+      end
+      path = args.first
+      result = Ori.check(File.read(path, encoding: "UTF-8"), path: path)
+      result.diagnostics.each { warn _1.render }
+      return 1 unless result.success?
+      interp = Interp.new(source: result.source).load(result.ast)
+      parsers = result.ast.children.filter_map do |node|
+        decl = node.decl
+        next unless decl.type == :grammar_decl
+        grammar = PEG::Grammar.new(decl, result.source, interp, attributes: node.attributes)
+        next unless grammar.lr?
+        decl[1].children.select { _1.type == :rule_decl && _1[1] && !_1[3] }.map { grammar.parser(_1[2].value) }
+      end.flatten
+      file = LR::Messages.path(path)
+      problems = LR::Messages.check(parsers, file, update: update)
+      problems.each { puts _1 }
+      puts "#{file}: #{update ? 'added sentences for' : 'found'} #{problems.size} problem#{problems.size == 1 ? '' : 's'}" unless problems.empty?
+      problems.empty? || update ? 0 : 1
     end
 
     def format_file(path, check)

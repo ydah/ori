@@ -76,6 +76,7 @@ module Ori
     end
 
     def load(ast)
+      @attributes = ast.children.to_h { [_1.decl, _1.attributes] }.compare_by_identity
       decls = ast.children.map(&:decl)
       lets, others = decls.partition { _1.type == :let }
       others.each { declare(_1) }
@@ -125,7 +126,7 @@ module Ori
         end
         @globals[name] ||= Namespace.new(members)
       when :grammar_decl
-        @globals[name] = PEG::Grammar.new(d, @source, self)
+        @globals[name] = PEG::Grammar.new(d, @source, self, attributes: @attributes&.fetch(d, []) || [])
       end
     end
 

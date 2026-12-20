@@ -1,0 +1,45 @@
+// A calculator parsed by the LR backend, with error messages per parser state in calc.messages.
+pub enum Expr {
+  Num(Int)
+  Add(Expr, Expr)
+  Sub(Expr, Expr)
+  Mul(Expr, Expr)
+  Neg(Expr)
+  Call(String, List[Expr])
+}
+
+@backend(lr)
+pub grammar Calc {
+  skip = re"[ \t\n]*"
+
+  pub rule expr: Expr = precedence atom {
+    left "+" => Add, "-" => Sub
+    left "*" => Mul
+    prefix "-" => Neg
+  }
+  rule atom: Expr =
+    | n:number => Num(n)
+    | f:name "(" args:sep_by[expr, ","] ")" => Call(f, args)
+    | "(" e:expr ")" => e
+  rule sep_by[item, sep] = first:item rest:(sep x:item => x)* => [first] + rest | () => []
+  token number: Int = d:re"[0-9]+" => d.to_int()
+  token name: String = re"[a-z]+"
+}
+
+test "parses with precedence and parameterized rules" {
+  assert_eq(Calc.expr.parse("1 + 2 * -3 - f(4, (5))")?, Sub(Add(Num(1), Mul(Num(2), Neg(Num(3)))), Call("f", [Num(4), Num(5)])))
+  assert_eq(Calc.expr.parse("g()")?, Call("g", []))
+}
+
+test "keeps every byte in the syntax tree" {
+  let text = " 1 +\n (2) "
+  let tree = Calc.expr.parse_tree(text)
+  assert_eq(tree.text(), text)
+  assert_eq(tree.root.kind, "expr")
+  assert_eq(tree.to_ast(), Some(Add(Num(1), Num(2))))
+}
+
+test "reports errors with the messages of the state" {
+  let err = Calc.expr.parse("1 + * 2").unwrap_err()
+  assert_eq(err.diagnostics[0].message, "expected an operand after the operator")
+}
