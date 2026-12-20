@@ -7,6 +7,11 @@ require_relative "peg/session"
 
 module Ori
   module PEG
+    class << self
+      # When set to a Hash, grammars compiled afterwards record which rule alternatives matched.
+      attr_accessor :coverage
+    end
+
     ParseError = Data.define(:diagnostics) do
       def render = diagnostics.map(&:render).join
       def to_s = render

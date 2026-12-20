@@ -18,6 +18,8 @@ module Ori
         @farthest = -1
         @expected = []
         @memo = {}
+        # Columns required by enclosing indent[...] blocks, innermost last, with where each block starts
+        @layout = []
       end
 
       def parse(name)
@@ -38,12 +40,13 @@ module Ori
         @trace << "#{name} @#{pos}" if @trace
         return character(nil, pos) if name == "any"
         return pos == @text.bytesize ? [nil, pos] : expected(pos, "end of input") if name == "eof"
+        return layout(name, pos, args.first, skipping) if name == "indent" || name == "align"
 
         rule = @ir.rules.fetch(name)
         frame = IR::Frame.new(rule.params.zip(args).to_h, skipping && !rule.token, {})
         return Native.peg_run(self, rule.body, pos, frame) unless rule.memo
 
-        key = [name, pos, args, skipping, @probing]
+        key = [name, pos, args, skipping, @probing, @layout.last]
         if @memo.key?(key)
           match, errors = @memo[key]
           @diagnostics.concat(errors)
@@ -68,7 +71,57 @@ module Ori
         seed
       end
 
+      # indent[e]: every line of e starts at the same column, right of the line that opens the block.
+      # align[e]: e starts at the column of the enclosing block.
+      def layout(name, pos, arg, skipping)
+        col = column(pos)
+        frame = IR::Frame.new(arg.args, skipping, {})
+        if name == "align"
+          want = @layout.empty? ? 1 : @layout.last[0]
+          return expected(pos, "a line at column #{want}") unless col == want
+          return Native.peg_run(self, arg.body, pos, frame)
+        end
+        outer = @layout.empty? ? indentation(pos) : @layout.last[0]
+        return expected(pos, "indentation deeper than column #{outer}") unless col > outer
+        @layout.push([col, pos])
+        pushed = true
+        Native.peg_run(self, arg.body, pos, frame)
+      ensure
+        @layout.pop if pushed
+      end
+
+      def line_start(pos) = pos.zero? ? 0 : (@text.byterindex("\n", pos - 1) || -1) + 1
+
+      def column(pos)
+        start = line_start(pos)
+        @text.byteslice(start, pos - start).length + 1
+      end
+
+      # The indentation of the last line before pos that has a token
+      def indentation(pos)
+        i = pos - 1
+        i -= 1 while i >= 0 && [9, 10, 13, 32].include?(@text.getbyte(i))
+        return 1 if i.negative?
+        start = line_start(i)
+        start += 1 while [9, 32].include?(@text.getbyte(start))
+        column(start)
+      end
+
+      # Inside indent[...], a token that starts a line must sit at the block's column.
+      def aligned?(pos)
+        return true if @layout.empty? || pos >= @text.bytesize || pos <= @layout.last[1]
+        start = line_start(pos)
+        return true unless @text.byteslice(start, pos - start).match?(/\A[ \t]*\z/)
+        return true if @text.getbyte(pos) == 10 || @text.getbyte(pos) == 13
+        column(pos) == @layout.last[0]
+      end
+
       def skip(pos)
+        pos = skip_trivia(pos)
+        aligned?(pos) ? pos : expected(pos, "a line at column #{@layout.last[0]}")
+      end
+
+      def skip_trivia(pos)
         return pos unless @ir.skip
         frame = IR::Frame.new({}, false, {})
         probe do
@@ -134,6 +187,10 @@ module Ori
         @scanner.pos = pos
         value = @scanner.scan(regex)
         value ? [value, @scanner.pos] : expected(pos, regex.source)
+      end
+
+      def cover(site)
+        PEG.coverage[site] = true if PEG.coverage
       end
 
       def keyword(literal, pos)

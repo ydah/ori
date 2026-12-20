@@ -152,6 +152,7 @@ module Ori
       when "join" then builtin { |parts| parts.join(v) }
       when "chars" then builtin { v.each_char.map { Char.new(_1) } }
       when "starts_with" then builtin { |prefix| v.start_with?(prefix) }
+      when "contains" then builtin { |part| v.include?(part) }
       when "to_float" then builtin { Float(v) }
       when "to_int", "to_int_checked"
         builtin do |base = 10|

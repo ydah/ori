@@ -1,0 +1,39 @@
+// Mini: a small imperative language. Its annotations drive the generated editor features.
+@ast
+pub grammar Mini {
+  skip = (re"[ \t\r\n]+" | comment)*
+
+  @highlight("comment") token comment = "//" (!'\n' any)*
+  @highlight("keyword") token kw_let = "let" !ident_char
+  token ident_char = 'a'..'z' | 'A'..'Z' | '0'..'9' | '_'
+  @highlight("variable") token ident: String = re"[A-Za-z_][A-Za-z0-9_]*"
+  @highlight("number") token number: String = re"[0-9]+"
+
+  @scope @fold pub rule block = "{" stmts:stmt* "}" #Block
+  rule stmt = let_stmt | nested | expr_stmt
+  rule nested = b:block => b
+  @def(name) @symbol("variable") rule let_stmt = kw_let name:ident "=" value:expr ";" #Let
+  rule expr_stmt = e:expr ";" #ExprStmt
+  rule expr = precedence term {
+    left "+" => Add, "-" => Sub
+    left "*" => Mul
+  }
+  rule term =
+    | n:number #Lit
+    | variable
+    | "(" e:expr ")" => e
+  @ref(name) rule variable = name:ident #Var
+}
+
+test "builds the generated syntax tree" {
+  let tree = Mini.block.parse("{ let x = 1 + 2 * 3; // note\n { x - 1; } }")?
+  assert_eq(tree, Block([
+    Let("x", Add(Lit("1"), Mul(Lit("2"), Lit("3")))),
+    Block([ExprStmt(Sub(Var("x"), Lit("1")))])
+  ]))
+}
+
+test "keeps keywords off identifiers" {
+  let tree = Mini.block.parse("{ letter; }")?
+  assert_eq(tree, Block([ExprStmt(Var("letter"))]))
+}

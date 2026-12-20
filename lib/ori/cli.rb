@@ -13,7 +13,8 @@ module Ori
         parse FILE                     Print the syntax tree as an S-expression
         check FILE                     Check names, types, and grammars
         fmt [--check] FILE             Format a file (use - for stdin and stdout)
-        test [--update-snapshots] FILE Run tests in declaration order
+        test [--update-snapshots] [--grammar-coverage] FILE
+                                       Run tests in declaration order
         repl [FILE]                    Try expressions and grammars interactively
         lsp                            Start the language server over stdin and stdout
         grammar check [--strict] [--json] [--emit-y] [--ll1] FILE...
@@ -36,6 +37,7 @@ module Ori
         return format_file(args.first, check) if args.one?
       end
       update = args.delete("--update-snapshots") if cmd == "test"
+      coverage = args.delete("--grammar-coverage") if cmd == "test"
       return REPL.new.run(args.first) if cmd == "repl" && args.size <= 1
       unless %w[run parse check test].include?(cmd) && args.size == 1
         warn USAGE
@@ -51,7 +53,7 @@ module Ori
       case cmd
       when "parse" then puts result.ast.to_sexp
       when "run" then Interp.new(source: result.source).run(result.ast)
-      when "test" then return TestRunner.new(result.source, update: update).run(result.ast)
+      when "test" then return TestRunner.new(result.source, update: update, coverage: !coverage.nil?).run(result.ast)
       end
       0
     rescue Interp::RuntimeError => e

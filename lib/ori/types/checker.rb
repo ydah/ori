@@ -104,7 +104,8 @@ module Ori
       end
 
       def define(node, t, mutable: false)
-        duplicate(node) if @scopes.last.key?(node.value)
+        existing = @scopes.last[node.value]
+        duplicate(node) if existing && !(@shadowable && @shadowable[node.value].equal?(existing))
         @scopes.last[node.value] = Binding.new(t, mutable)
       end
 

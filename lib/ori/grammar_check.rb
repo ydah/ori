@@ -7,7 +7,8 @@ require "tmpdir"
 
 module Ori
   # `ori grammar check`: reads each grammar both as a PEG (Analysis) and as a CFG, which Lrama checks for
-  # conflicts. Lookahead (&e, !e), cuts, and layout constraints are dropped from the CFG reading.
+  # conflicts. Lookahead (&e, !e) and cuts are dropped from the CFG reading, and indent[e] becomes
+  # INDENT e DEDENT.
   module GrammarCheck
     LRAMA_RESERVED = %w[option ioption list nonempty_list separated_list separated_nonempty_list
                         preceded terminated delimited error].freeze
@@ -67,8 +68,7 @@ module Ori
         kinds = @approximations.map do |e|
           case e.type
           when :peg_and, :peg_not then "lookahead"
-          when :peg_cut then "cuts"
-          else "layout constraints"
+          else "cuts"
           end
         end.uniq
         kinds.empty? ? "" : " (approximation without #{kinds.join(' and ')})"
@@ -116,9 +116,13 @@ module Ori
         name = e[0].value
         return [] if name == "eof"
         return [named_token("any", "ANY")] if name == "any"
+        # Like an LR lexer, read indent[e] as e between INDENT and DEDENT tokens.
         if %w[indent align].include?(name) && e[1]
-          @approximations << e
-          return e[1].children.flat_map { sym(_1, r) }
+          body = e[1].children.flat_map { sym(_1, r) }
+          return body unless name == "indent"
+          @tokens["indent"] ||= "INDENT"
+          @tokens["dedent"] ||= "DEDENT"
+          return ["INDENT", *body, "DEDENT"]
         end
         return [name] if params(r).include?(name)
         target = @rules[name]

@@ -1,0 +1,86 @@
+// TOML at the syntax level: each line is a table header or a key/value pair.
+pub enum Value {
+  Str(String)
+  Int(Int)
+  Float(Float)
+  Bool(Bool)
+  Datetime(String)
+  Array(List[Value])
+  Table(List[(List[String], Value)])
+}
+
+pub enum Item {
+  Pair(List[String], Value)
+  Header(List[String])
+  ArrayHeader(List[String])
+}
+
+pub grammar Toml {
+  skip = re"[ \t]*" comment?
+
+  pub rule document: List[Item] = blank? items:(i:item end_of_line => i)* eof => items
+
+  rule item: Item =
+    | "[[" k:key "]]" => ArrayHeader(k)
+    | "[" k:key "]" => Header(k)
+    | k:key "=" v:value => Pair(k, v)
+
+  rule end_of_line = newline blank? | eof
+  rule blank = newline+
+  rule key: List[String] = first:simple_key rest:("." k:simple_key => k)* => [first] + rest
+  rule simple_key: String = basic_string | literal_string | bare_key
+
+  rule value: Value =
+    | s:basic_string => Str(s)
+    | s:literal_string => Str(s)
+    | d:datetime => Datetime(d)
+    | f:float => Float(f)
+    | n:integer => Int(n)
+    | "true" => Bool(true)
+    | "false" => Bool(false)
+    | "[" items:array_items "]" => Array(items)
+    | "{" pairs:inline_pairs "}" => Table(pairs)
+
+  rule array_items: List[Value] =
+    | gap first:value gap rest:("," gap v:value gap => v)* ("," gap)? => [first] + rest
+    | gap => []
+  rule gap = (newline | comment)*
+  rule inline_pairs: List[(List[String], Value)] =
+    | first:pair rest:("," p:pair => p)* => [first] + rest
+    | () => []
+  rule pair: (List[String], Value) = k:key "=" v:value => (k, v)
+
+  @word token bare_key: String = re"[A-Za-z0-9_-]+"
+  token basic_string: String = "\"" cs:basic_char* "\"" => cs.join()
+  token basic_char: String =
+    | "\\" e:escape => e
+    | !('"' | '\\' | '\n') c:any => c
+  token escape: String =
+    | "n" => "\n"
+    | "t" => "\t"
+    | "\"" => "\""
+    | "\\" => "\\"
+    | "u" hex:re"[0-9a-fA-F]{4}" => String.from_code(hex.to_int(16))
+  token literal_string: String = "'" s:re"[^'\n]*" "'" => s
+  token datetime: String = re"[0-9]{4}-[0-9]{2}-[0-9]{2}([Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})?)?"
+  token float: Float = s:re"[+-]?(0|[1-9](_?[0-9])*)(\.[0-9](_?[0-9])*([eE][+-]?[0-9]+)?|[eE][+-]?[0-9]+)" => s.split("_").join("").to_float()
+  token integer: Int =
+    | "0x" h:re"[0-9a-fA-F](_?[0-9a-fA-F])*" => h.split("_").join("").to_int(16)
+    | s:re"[+-]?(0|[1-9](_?[0-9])*)" => s.split("_").join("").to_int()
+  token comment = "#" re"[^\n]*"
+  token newline = re"\r?\n"
+}
+
+test "parses tables, keys, and values" {
+  let doc = Toml.document.parse("# config\ntitle = \"TOML\"\n\n[owner]\nname.first = 'Tom' # inline\ndob = 1979-05-27T07:32:00-08:00\n[[points]]\nxy = [1, 0xff, 2.5e3,\n  true,]\nmeta = { a = 1, \"b c\" = false }\n")?
+  assert_eq(doc.len(), 7)
+  assert_eq(doc[0], Pair(["title"], Str("TOML")))
+  assert_eq(doc[2], Pair(["name", "first"], Str("Tom")))
+  assert_eq(doc[3], Pair(["dob"], Datetime("1979-05-27T07:32:00-08:00")))
+  assert_eq(doc[4], ArrayHeader(["points"]))
+  assert_eq(doc[6], Pair(["meta"], Table([(["a"], Int(1)), (["b c"], Bool(false))])))
+}
+
+test "reports a missing value" {
+  assert(match Toml.document.parse("key =\n") { Ok(_) => false, Err(_) => true })
+}

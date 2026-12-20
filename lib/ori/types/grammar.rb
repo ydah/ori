@@ -76,6 +76,7 @@ module Ori
           name = n[0].value
           return UNIT if name == "eof"
           return STRING if name == "any"
+          return peg(n[1][0], params) if %w[indent align].include?(name) && n[1]&.children&.one?
           return params[name] if params.key?(name)
           args = items(n[1]).map { peg(_1, params) }
           @rules[name] ? check_rule(@rules[name], args) : ERROR

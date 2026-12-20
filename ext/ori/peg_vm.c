@@ -36,8 +36,14 @@ static VALUE peg_run(VALUE native, VALUE run, VALUE program, VALUE start, VALUE 
       pos = start;
       value = Qnil;
       continue;
+    case 's':
+      if (skip) pos = rb_funcall(run, rb_intern("skip_trivia"), 1, pos);
+      continue;
     case 'S':
-      if (skip) pos = rb_funcall(run, rb_intern("skip"), 1, pos);
+      if (!skip) continue;
+      match = rb_funcall(run, rb_intern("skip"), 1, pos);
+      if (NIL_P(match)) break;
+      pos = match;
       continue;
     case 'L': {
       Check_Type(arg, T_STRING);
@@ -83,6 +89,7 @@ static VALUE peg_run(VALUE native, VALUE run, VALUE program, VALUE start, VALUE 
       VALUE values = rb_ary_new();
       for (;;) {
         VALUE at = skip ? rb_funcall(run, rb_intern("skip"), 1, pos) : pos;
+        if (NIL_P(at)) { match = Qnil; break; }
         match = peg_run(native, run, arg, at, frame);
         if (NIL_P(match)) break;
         Check_Type(match, T_ARRAY);
@@ -101,6 +108,9 @@ static VALUE peg_run(VALUE native, VALUE run, VALUE program, VALUE start, VALUE 
       continue;
     case 'U':
       value = Qnil;
+      continue;
+    case 'V':
+      rb_funcall(run, rb_intern("cover"), 1, arg);
       continue;
     case 'E':
       match = rb_funcall(run, rb_intern("recover"), 3, arg, pos, frame);

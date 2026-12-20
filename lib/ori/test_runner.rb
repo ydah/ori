@@ -4,12 +4,13 @@ require "tempfile"
 
 module Ori
   class TestRunner
-    def initialize(source, update: false)
-      @source, @update = source, update
+    def initialize(source, update: false, coverage: false)
+      @source, @update, @coverage = source, update, coverage
       @directory = File.join(File.dirname(source.path), "__snapshots__")
     end
 
     def run(ast)
+      PEG.coverage = {} if @coverage
       interp = Interp.new(source: @source) { |value, site| snapshot(value, site) }.load(ast)
       total = failed = 0
       ast.children.each do |node|
@@ -28,7 +29,22 @@ module Ori
         end
       end
       puts "#{failed} of #{total} test#{total == 1 ? '' : 's'} failed"
+      report_coverage if @coverage
       failed.zero? ? 0 : 1
+    ensure
+      PEG.coverage = nil
+    end
+
+    # Alternatives that no test matched need a test, or can never be chosen.
+    def report_coverage
+      sites = PEG.coverage.select { |(rule, _), _| !rule.loc.is_a?(Source::Location) && !rule[2].value.include?("__") }
+      missed = sites.reject { _2 }.keys
+      puts "grammar coverage: #{sites.size - missed.size} of #{sites.size} alternatives matched"
+      missed.each do |rule, index|
+        alt = rule[5].children[index]
+        line, col = @source.line_col(alt.loc.begin)
+        puts "#{@source.path}:#{line}:#{col}: rule `#{rule[2].value}` alternative #{index + 1} never matched"
+      end
     end
 
     private

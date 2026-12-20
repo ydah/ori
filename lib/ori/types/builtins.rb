@@ -29,6 +29,8 @@ module Ori
         @constructors.each_value do |ctors|
           ctors.each { |name, scheme| @scopes.last[name] = Binding.new(scheme, false) }
         end
+        # Declarations may shadow built-in namespaces such as Float.
+        @shadowable = %w[String Float].to_h { [_1, @scopes.last[_1]] }
       end
 
       def qualified_constructor(owner, id)
@@ -77,6 +79,7 @@ module Ori
           radix = count == 1 ? [INT] : []
           { "len" => fn(INT), "slice" => fn(INT, INT, STRING), "split" => fn(STRING, list(STRING)),
             "join" => fn(list(STRING), STRING), "chars" => fn(list(CHAR)), "starts_with" => fn(STRING, BOOL),
+            "contains" => fn(STRING, BOOL),
             "to_int" => fn(*radix, INT), "to_int_checked" => fn(*radix, result(INT, STRING)),
             "to_float" => fn(FLOAT) }
         when "List"

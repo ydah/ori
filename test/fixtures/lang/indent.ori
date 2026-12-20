@@ -1,0 +1,26 @@
+// An indentation-sensitive language: blocks are the lines indented under a header that ends with ':'.
+pub enum Stmt {
+  Block(String, List[Stmt])
+  Simple(String)
+}
+
+pub grammar Indented {
+  skip = re"[ \t]*"
+
+  pub rule file: List[Stmt] = ss:(s:align[stmt] => s)* eof => ss
+  rule stmt: Stmt =
+    | h:name ":" newline body:indent[stmt+] => Block(h, body)
+    | n:name newline => Simple(n)
+  @word token name: String = re"[a-z]+"
+  token newline = re"(\r?\n)+"
+}
+
+test "nests blocks by indentation" {
+  let tree = Indented.file.parse("a:\n  b\n  c:\n    d\n  e\nf\n")?
+  assert_eq(tree, [Block("a", [Simple("b"), Block("c", [Simple("d")]), Simple("e")]), Simple("f")])
+}
+
+test "rejects a line that is not aligned with its block" {
+  let err = Indented.file.parse("a:\n  b\n   c\n").unwrap_err()
+  assert(err.render().contains("column 3"))
+}

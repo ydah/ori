@@ -3,6 +3,8 @@
 module Ori
   module PEG
     class Analysis
+      LAYOUT = %w[indent align].freeze
+      BUILTINS = (%w[any eof] + LAYOUT).freeze
       attr_reader :diagnostics, :rules, :skip, :left_recursive, :regexes
 
       def initialize(declaration, source)
@@ -18,7 +20,7 @@ module Ori
             next
           end
           name = node[2].value
-          report("E0405", node[2], "duplicate rule `#{name}`") if @rules.key?(name) || %w[any eof].include?(name)
+          report("E0405", node[2], "duplicate rule `#{name}`") if @rules.key?(name) || BUILTINS.include?(name)
           @rules[name] = node
         end
         @rules.each do |name, rule|
@@ -64,7 +66,7 @@ module Ori
         when :peg_ref
           ref = node[0].value
           arguments = node[1]&.children || []
-          unless params.include?(ref) || %w[any eof].include?(ref)
+          unless params.include?(ref) || BUILTINS.include?(ref)
             if @rules.key?(ref)
               @references[name] << ref
             else
@@ -72,7 +74,10 @@ module Ori
               return
             end
           end
-          expected = params.include?(ref) ? 0 : (@rules[ref]&.[](3)&.children&.length || 0)
+          expected = if params.include?(ref) then 0
+                     elsif LAYOUT.include?(ref) then 1
+                     else @rules[ref]&.[](3)&.children&.length || 0
+                     end
           report("E0404", node, "wrong number of arguments for rule `#{ref}` (expected #{expected}, got #{arguments.size})") unless arguments.size == expected
           arguments.each { inspect_expression(_1, name, params) }
         when :peg_regex
@@ -222,6 +227,7 @@ module Ori
           name = node[0].value
           return params.fetch(name) if params.key?(name)
           return EMPTY if name == "eof"
+          return first(node[1][0], params) if LAYOUT.include?(name) && node[1]&.children&.one?
           return TERMINAL unless (rule = @rules[name])
           args = (node[1]&.children || []).map { first(_1, params) }
           names = (rule[3]&.children || []).map(&:value)

@@ -22,27 +22,29 @@ module Ori
         @regexes = analysis.regexes
         @analysis = analysis
         @word = analysis.word_pattern
+        @coverage = PEG.coverage
         @skip = compile(analysis.skip) if analysis.skip
         @rules = analysis.rules.transform_values do |rule|
           params = (rule[3]&.children || []).map(&:value)
           recursive = analysis.left_recursive.include?(rule[2].value)
           token = rule.op == :token
           memo = recursive || rule[0].children.any? { _1[0].value == "memo" }
-          Rule.new(params, token, recursive, memo, compile(rule[5], token))
+          Rule.new(params, token, recursive, memo, compile(rule[5], token, rule))
         end
       end
 
       private
 
-      def compile(node, token = @token)
+      def compile(node, token = @token, rule = nil)
         outer, @token = @token, token
         program = Program.new("".b, [])
         if node.type == :peg_choice
-          node.children.each do |alt|
+          node.children.each_with_index do |alt, index|
             branch = program.code.bytesize
             program.emit("|")
             alt[0].children.each do |item|
-              program.emit("S") if @skip && !token
+              # A nested indent[...] starts right of the enclosing block, so skip without checking alignment.
+              program.emit(layout?(item) ? "s" : "S") if @skip && !token
               emit(program, item)
             end
             if alt[1]
@@ -51,6 +53,11 @@ module Ori
               program.emit("T")
             elsif !alt[0].children.one?
               program.emit("U")
+            end
+            if @coverage && rule
+              site = [rule, index].freeze
+              @coverage[site] ||= false
+              program.emit("V", site)
             end
             program.emit(".")
             program.operands[branch] = program.code.bytesize
@@ -96,6 +103,11 @@ module Ori
           program.emit("E", [compile(node[0]), label, node[2].children])
         else raise ArgumentError, "unknown grammar element `#{node.type}`"
         end
+      end
+
+      def layout?(item)
+        item = item[1] if item.type == :peg_label
+        item.type == :peg_ref && item[0].value == "indent"
       end
 
       def argument(node)
