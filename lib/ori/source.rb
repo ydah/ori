@@ -15,11 +15,18 @@ module Ori
     attr_reader :path, :text
 
     def initialize(text, path: "(input)")
-      @text = text.encode(Encoding::UTF_8)
-      @path = path
+      @text = text.encode(Encoding::UTF_8).freeze
+      @path = path.dup.freeze
       @line_starts = [0]
       @text.each_byte.with_index { |b, i| @line_starts << i + 1 if b == 10 }
     end
+
+    def ==(other)
+      other.is_a?(Source) && @path.eql?(other.path) && @text.eql?(other.text)
+    end
+    alias eql? ==
+
+    def hash = [@path, @text].hash
 
     # Return a one-based [line, column] pair, counting columns in characters.
     def line_col(offset)
