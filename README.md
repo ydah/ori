@@ -91,7 +91,7 @@ It leaves symbolic links and files with syntax errors untouched.
 | `exe/ori fmt --check sum.ori` | Leave the file unchanged. Exit with 0 if already formatted or 1 if formatting is needed or an error occurs. |
 | `exe/ori fmt - < sum.ori` | Read from standard input and write the formatted source to standard output. |
 
-## Use diagnostics and formatting in an editor
+## Use Ori in an editor
 
 Configure your editor's LSP client to run `ori lsp` for `.ori` files.
 To run from a local checkout, use the absolute path to `exe/ori` as the command and pass `lsp` as its argument.
@@ -99,6 +99,14 @@ The language server communicates over standard input and output.
 
 When you open or edit a file, the server receives the full document and runs the same checks as `ori check`.
 If an imported file is open in the editor, the server includes unsaved changes in its checks.
+Code completion and Go to Definition also use unsaved changes.
+For example, after `import lib as m`, type `m.` to see the names that `lib.ori` exports.
+Invoke Go to Definition on `hello` in `m.hello()` to open its declaration in `lib.ori`.
+
+Both features support local variables, parameters, types, and grammar rules.
+The server suggests struct fields and methods when it can determine the type from an annotation or a direct constructor call.
+Built-in functions have no source locations to jump to.
+
 Formatting a document in the editor returns a set of edits that produces the same result as `ori fmt`.
 
 ## Develop Ori
@@ -127,3 +135,30 @@ This updates the S-expressions in `test/snapshots/` independently of the snapsho
 
 The static checker rejects indirect left recursion in grammars.
 If deep recursion hits Ruby's stack limit, increase the stack size with the `RUBY_THREAD_VM_STACK_SIZE` environment variable.
+
+### Compare execution times before and after introducing the virtual machines
+
+Use the same versions of Ruby and Lrama in both checkouts and run `bundle exec rake parser compile` in each.
+Pass the two directories to the [benchmark script](tools/bench.rb), starting with the earlier checkout.
+
+```sh
+ruby tools/bench.rb ../ori-before .
+```
+
+The `sum` workload adds the integers from 1 through 50,000 in a loop.
+The `json` workload uses the [sample grammar](test/fixtures/ok/json.ori) to parse 100 objects containing arrays, then converts the result to a string and prints it.
+`warm` times the second call to `main` after loading the declarations and running the program once.
+`cli` measures a fresh `ori run` process from startup to exit, including type checking and compilation.
+The script measures each case seven times, alternating the order of the two checkouts and verifying the output on every run.
+
+The table shows median times in milliseconds, with the minimum and maximum in parentheses, on an Apple M4 Pro with Ruby 3.4.13 and Lrama `e537f7b`.
+
+| Workload | Mode | Before `bd0c55d` | After `6a1ece3` |
+| --- | --- | ---: | ---: |
+| sum | warm | 45.11 (43.65–46.88) | 46.47 (44.76–55.39) |
+| sum | cli | 93.22 (91.82–103.29) | 96.60 (93.70–97.17) |
+| json | warm | 25.45 (25.05–25.82) | 16.15 (15.88–16.28) |
+| json | cli | 78.86 (76.23–94.49) | 71.86 (68.11–82.70) |
+
+Median time for parsing and printing JSON fell by about 37% in `warm` mode.
+For JSON with startup included and for both `sum` runs, the timing ranges overlapped and showed no consistent speedup.
