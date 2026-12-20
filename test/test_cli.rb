@@ -34,6 +34,19 @@ class TestCLI < Minitest::Test
     end
   end
 
+  def test_trace
+    file('pub grammar G { pub rule start = "a" "b" }') do |path|
+      input = File.join(File.dirname(path), "input.txt")
+      File.write(input, "ab")
+      status, out, = cli("trace", "--json", path, "start", input)
+      assert_equal 0, status
+      assert_equal [{ "event" => "enter", "rule" => "start", "pos" => 0, "depth" => 1 },
+                    { "event" => "match", "rule" => "start", "pos" => 0, "end" => 2, "depth" => 1 }], JSON.parse(out)
+      assert_equal "start @0\nok start @0..2 \"ab\"\n", cli("trace", path, "start", input)[1]
+      assert_equal 1, cli("trace", path, "missing", input).first
+    end
+  end
+
   def test_runtime_error
     file("fn main() { print(1 / 0) }") do |path|
       status, _, err = cli("run", path)

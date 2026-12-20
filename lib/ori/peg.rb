@@ -71,6 +71,25 @@ module Ori
     end
 
     # limits: a Hash of Limits fields that replace the defaults; reference: run the Ruby machine
+    # Text view of trace events: rules nest by depth, and each ends with what it matched
+    module Trace
+      module_function
+
+      def format(events, text)
+        events.map do |e|
+          indent = "  " * (e[:depth] - 1)
+          span = e[:end] ? "@#{e[:pos]}..#{e[:end]} #{text.byteslice(e[:pos]...e[:end]).inspect}" : "@#{e[:pos]}"
+          case e[:event]
+          when "enter" then "#{indent}#{e[:rule]} @#{e[:pos]}"
+          when "match" then "#{indent}ok #{e[:rule]} #{span}"
+          when "fail" then "#{indent}fail #{e[:rule]} #{span}"
+          when "memo" then "#{indent}memo #{e[:rule]} #{span}"
+          else "#{indent}#{e[:event]} #{span}: #{e[:message]}"
+          end
+        end.join("\n")
+      end
+    end
+
     Parser = Data.define(:ir, :name, :interp, :options) do
       def initialize(ir:, name:, interp:, options: {}) = super
 
@@ -134,10 +153,15 @@ module Ori
         parse_tree(edited, memo: memo, shared: tree.state[:shared])
       end
 
-      def trace(text)
-        lines = []
-        session(Source.new(text), lines).parse(name)
-        lines.join("\n")
+      # Every rule the parse tried, with where it started and how it ended, nested by depth
+      def trace(text) = Trace.format(trace_events(text), text)
+
+      # The events of a parse in order, for `ori trace --json`: enter, match, fail and memo
+      # for rules, label for a labeled failure, recover for an automatic recovery
+      def trace_events(text)
+        events = []
+        session(Source.new(text), events).parse(name)
+        events
       end
     end
   end

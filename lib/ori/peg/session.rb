@@ -92,7 +92,11 @@ module Ori
         @depth += 1
         limit!("E0903", "the parse nested more than #{@limits.depth} rules deep", pos) if @depth > @limits.depth
         limit!("E0905", "the parse took more than #{@limits.time} seconds", pos) if @deadline && Process.clock_gettime(Process::CLOCK_MONOTONIC) > @deadline
-        enter(name, pos, args, skipping)
+        return enter(name, pos, args, skipping) unless @trace
+        @trace << { event: "enter", rule: name, pos: pos, depth: @depth }
+        match = enter(name, pos, args, skipping)
+        @trace << { event: match ? "match" : "fail", rule: name, pos: pos, end: match&.last, depth: @depth }.compact
+        match
       ensure
         @depth -= 1
       end
@@ -108,7 +112,6 @@ module Ori
       end
 
       def enter(name, pos, args, skipping)
-        @trace << "#{name} @#{pos}" if @trace
         return character(nil, pos) if name == "any"
         if name == "eof"
           examine(pos, pos + 1)
@@ -151,6 +154,7 @@ module Ori
           examine(lo, hi) if lo
           expected&.each { expected(farthest, _1) }
           @reused += 1
+          @trace&.<<({ event: "memo", rule: name, pos: pos, end: match&.last, depth: @depth }.compact)
           return match
         end
 
@@ -308,6 +312,7 @@ module Ori
         return match if match
         sync, message, fallback = args.size == 1 ? [nil, args.first, nil] : args
         error(pos, action(message, frame, pos, pos), recover: !!sync)
+        @trace&.<<({ event: "label", label: label, pos: pos, message: @diagnostics.last&.message, depth: @depth }.compact)
         rule = [sync.value, []] if sync.type == :ident
         text = action(sync, frame, pos, pos) unless rule
         stop = pos
@@ -343,6 +348,7 @@ module Ori
         end
         stop = pos
         stop = next_char(stop) until auto.sync.empty? || stop >= @text.bytesize || follows?(auto.sync, stop)
+        @trace&.<<({ event: "recover", message: auto.message, pos: pos, end: stop, depth: @depth })
         frame.labels[label] = nil if label
         if @events
           @events << [:missing, label || "expected", 0]

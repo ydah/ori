@@ -2,6 +2,7 @@
 
 require_relative "test_runner"
 require_relative "repl"
+require "json"
 
 module Ori
   module CLI
@@ -18,8 +19,11 @@ module Ori
         repl [FILE]                    Try expressions and grammars interactively
         lsp                            Start the language server over stdin and stdout
         lsp FILE RULE                  Serve the language of a grammar's public rule, from its annotations
+        trace [--json] FILE RULE INPUT Show every rule a parse of INPUT tried, in order
         grammar check [--strict] [--json] [--emit-y] [--ll1] FILE...
                                        Check grammars as PEGs and, with Lrama, as CFGs
+        grammar export (tree-sitter|textmate|diagram) FILE DIR
+                                       Write grammars as tree-sitter or TextMate grammars, or as railroad diagrams
         grammar messages [--update] FILE
                                        Check the .messages file of @backend(lr) grammars
     TEXT
@@ -31,11 +35,19 @@ module Ori
         return LSP.new.run
       end
       return grammar_server(*args) if cmd == "lsp" && args.size == 2
+      if cmd == "trace"
+        json = !args.delete("--json").nil?
+        return trace(*args, json: json) if args.size == 3
+      end
       if cmd == "grammar" && args.first == "check"
         require_relative "grammar_check"
         return GrammarCheck.main(args.drop(1))
       end
       return grammar_messages(args.drop(1)) if cmd == "grammar" && args.first == "messages"
+      if cmd == "grammar" && args.first == "export"
+        require_relative "grammar_export"
+        return GrammarExport.main(args.drop(1))
+      end
       if cmd == "fmt"
         check = args.first == "--check"
         args.shift if check
@@ -101,23 +113,39 @@ module Ori
     def grammar_server(path, rule)
       require_relative "lsp"
       require_relative "lsp/grammar_server"
+      grammar = grammar_with(path, rule)
+      return 1 unless grammar
+      GrammarServer.new(grammar, rule).run
+    rescue Interp::RuntimeError => e
+      warn "ori: #{e.message}"
+      1
+    end
+
+    def trace(path, rule, input, json:)
+      grammar = grammar_with(path, rule)
+      return 1 unless grammar
+      parser = grammar.parser(rule)
+      text = File.read(input, encoding: "UTF-8")
+      json ? puts(JSON.generate(parser.trace_events(text))) : puts(parser.trace(text))
+      0
+    rescue Interp::RuntimeError, SystemCallError => e
+      warn "ori: #{e.message}"
+      1
+    end
+
+    # The grammar in path that has a rule with this name
+    def grammar_with(path, rule)
       result = Ori.check(File.read(path, encoding: "UTF-8"), path: path)
       result.diagnostics.each { warn _1.render }
-      return 1 unless result.success?
+      return unless result.success?
       interp = Interp.new(source: result.source).load(result.ast)
       grammar = result.ast.children.filter_map do |node|
         decl = node.decl
         next unless decl.type == :grammar_decl && decl[1].children.any? { _1.type == :rule_decl && _1[2].value == rule }
         PEG::Grammar.new(decl, result.source, interp, attributes: node.attributes)
       end.first
-      unless grammar
-        warn "ori: no grammar in #{path} has a rule named `#{rule}`"
-        return 1
-      end
-      GrammarServer.new(grammar, rule).run
-    rescue Interp::RuntimeError => e
-      warn "ori: #{e.message}"
-      1
+      warn "ori: no grammar in #{path} has a rule named `#{rule}`" unless grammar
+      grammar
     end
 
     def format_file(path, check)

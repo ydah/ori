@@ -110,6 +110,16 @@ class TestPEG < Minitest::Test
     assert_equal "Err", p.parse("y?").name
   end
 
+  def test_trace_events
+    g = grammar('pub rule start = a "!" | a "?" @memo rule a = "x"')
+    events = g.parser("start").trace_events("x?")
+    assert_equal({ event: "enter", rule: "start", pos: 0, depth: 1 }, events.first)
+    assert_includes events, { event: "fail", rule: "a", pos: 0, end: nil, depth: 2 }.compact.merge(event: "match", end: 1)
+    assert_includes events, { event: "memo", rule: "a", pos: 0, end: 1, depth: 2 }
+    assert_equal({ event: "match", rule: "start", pos: 0, end: 2, depth: 1 }, events.last)
+    assert_includes g.parser("start").trace("x?"), "  memo a @0..1 \"x\""
+  end
+
   def test_growing_seed_is_left_associative
     p = parser(<<~'ORI')
       skip = " "
