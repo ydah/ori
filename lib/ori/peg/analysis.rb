@@ -142,7 +142,9 @@ module Ori
           @nullable[key] = false unless @nullable.key?(key)
           First.new(@nullable[key], [name])
         when :peg_label then first(node[1], params)
-        when :peg_else then first(node[0], params)
+        when :peg_else
+          child = first(node[0], params)
+          First.new(child.nullable || node[1].value == "recover", child.names)
         when :peg_star, :peg_plus, :peg_and, :peg_not, :peg_opt
           child = first(node[0], params)
           if %i[peg_star peg_plus].include?(node.type) && child.nullable
@@ -164,10 +166,10 @@ module Ori
           @nullable[[name, params]] = false
         end
         # Parameterized rules need one pass per distinct argument behavior, not per input.
-        first(@skip, {}) if @skip
         graph = @rules.transform_values { [] }
         loop do
           before = @nullable.dup
+          first(@skip, {}) if @skip
           before.each_key do |key|
             name, params = key
             info = first(@rules[name][5], params)
