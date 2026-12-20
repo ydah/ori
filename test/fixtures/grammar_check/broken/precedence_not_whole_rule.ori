@@ -1,0 +1,7 @@
+// expect: E0408
+grammar Broken {
+  pub rule s = "x" | precedence atom {
+    left "+" => Add
+  }
+  rule atom = "1"
+}

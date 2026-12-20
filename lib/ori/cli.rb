@@ -16,6 +16,8 @@ module Ori
         test [--update-snapshots] FILE Run tests in declaration order
         repl [FILE]                    Try expressions and grammars interactively
         lsp                            Start the language server over stdin and stdout
+        grammar check [--strict] [--json] [--emit-y] [--ll1] FILE...
+                                       Check grammars as PEGs and, with Lrama, as CFGs
     TEXT
 
     def start(argv)
@@ -23,6 +25,10 @@ module Ori
       if cmd == "lsp" && args.empty?
         require_relative "lsp"
         return LSP.new.run
+      end
+      if cmd == "grammar" && args.first == "check"
+        require_relative "grammar_check"
+        return GrammarCheck.main(args.drop(1))
       end
       if cmd == "fmt"
         check = args.first == "--check"

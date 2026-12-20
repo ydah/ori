@@ -1,0 +1,5 @@
+// expect: E0402
+grammar Broken {
+  pub rule s = e+
+  rule e = "x"?
+}

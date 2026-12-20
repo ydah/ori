@@ -1,0 +1,6 @@
+// expect: E0402
+grammar Broken {
+  skip = ws*
+  token ws = re" *"
+  pub rule s = "x"
+}

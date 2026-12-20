@@ -1,0 +1,4 @@
+// expect: E0402
+grammar Broken {
+  pub rule s = re"a*"*
+}

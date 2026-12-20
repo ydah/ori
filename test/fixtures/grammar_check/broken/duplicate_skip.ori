@@ -1,0 +1,6 @@
+// expect: E0405
+grammar Broken {
+  skip = " "*
+  skip = "\t"*
+  pub rule s = "a"
+}

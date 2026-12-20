@@ -1,0 +1,4 @@
+// expect: W0410
+grammar Broken {
+  pub rule s = "if" s "else" s | "if" s | "x"
+}

@@ -1,0 +1,4 @@
+// expect: E0408
+grammar Broken {
+  @memo(1) pub rule s = "a"
+}

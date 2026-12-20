@@ -164,12 +164,14 @@ module Ori
           nil
         end
         return if identifiers.empty?
+        seen = {}
         @rules.each_value do |rule|
           next if rule.op == :token
           each_literal(rule[5]) do |lit|
             text = lit[0].value
             id = identifiers.find { |_, re| (m = re.match(text + "a")) && m[0].size > text.size }
-            next unless id && text.match?(/\A\w+\z/)
+            next unless id && text.match?(/\A\w+\z/) && !seen[text]
+            seen[text] = true
             report("W0406", lit, "keyword #{text.inspect} also matches the start of identifiers such as #{(text + 'a').inspect}; mark rule `#{id[0][2].value}` with @word")
           end
         end

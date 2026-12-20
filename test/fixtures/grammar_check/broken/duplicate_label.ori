@@ -1,0 +1,4 @@
+// expect: E0403
+grammar Broken {
+  pub rule s = x:"a" x:"b" => x
+}

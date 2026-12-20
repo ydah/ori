@@ -1,0 +1,5 @@
+// expect: W0410
+grammar Broken {
+  pub rule s = a* a*
+  token a = "a"
+}

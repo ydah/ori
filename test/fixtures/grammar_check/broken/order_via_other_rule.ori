@@ -1,0 +1,6 @@
+// expect: W0411
+grammar Broken {
+  pub rule stmt = "if" c "then" stmt | if_else | "p"
+  rule if_else = "if" c "then" stmt "else" stmt
+  token c = "c"
+}

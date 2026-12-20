@@ -1,0 +1,4 @@
+// expect: E0401
+grammar Broken {
+  pub rule s = "a" else recover(nowhere, "expected a", "a")
+}

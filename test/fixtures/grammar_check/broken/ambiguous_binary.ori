@@ -1,0 +1,5 @@
+// expect: W0410
+grammar Broken {
+  pub rule e = e "-" e | n
+  token n = re"[0-9]+"
+}

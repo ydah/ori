@@ -1,0 +1,4 @@
+// expect: E0408
+grammar Broken {
+  @nonsense pub rule s = "a"
+}

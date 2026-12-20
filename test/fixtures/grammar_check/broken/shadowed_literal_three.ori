@@ -1,0 +1,4 @@
+// expect: W0401
+grammar Broken {
+  pub rule op = "<" | "<=" | "<<="
+}

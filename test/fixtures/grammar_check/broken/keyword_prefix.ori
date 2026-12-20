@@ -1,0 +1,5 @@
+// expect: W0406
+grammar Broken {
+  pub rule s = "let" name
+  token name = re"[a-z]+"
+}

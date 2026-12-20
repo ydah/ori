@@ -1,0 +1,5 @@
+// expect: W0404
+grammar Broken {
+  pub rule s = "a"
+  rule lonely = "b"
+}

@@ -1,0 +1,4 @@
+// expect: W0402
+grammar Broken {
+  pub rule s = a:"(" b:"x" | c:"(" d:"x" ")"
+}

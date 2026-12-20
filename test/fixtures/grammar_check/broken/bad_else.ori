@@ -1,0 +1,4 @@
+// expect: E0408
+grammar Broken {
+  pub rule s = "a" else panic("x")
+}

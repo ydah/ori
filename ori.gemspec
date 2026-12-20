@@ -16,4 +16,7 @@ Gem::Specification.new do |spec|
   spec.executables = ["ori"]
   spec.require_paths = ["lib"]
   spec.extensions = ["ext/ori/extconf.rb"]
+
+  # `ori grammar check` runs Lrama to check grammars read as CFGs.
+  spec.add_dependency "lrama", ">= 0.8.0"
 end

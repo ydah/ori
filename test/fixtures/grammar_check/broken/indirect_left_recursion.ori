@@ -1,0 +1,5 @@
+// expect: E0420
+grammar Broken {
+  pub rule a = b "x" | "y"
+  rule b = a "z"
+}

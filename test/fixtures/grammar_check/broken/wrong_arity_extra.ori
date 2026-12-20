@@ -1,0 +1,5 @@
+// expect: E0404
+grammar Broken {
+  pub rule s = one["a", "b"]
+  rule one[a] = a
+}
