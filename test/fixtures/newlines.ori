@@ -1,0 +1,15 @@
+fn main() {
+  let n = (1 +
+    2)
+  // A leading pipe continues the previous expression.
+  let wrapped = [n]
+    |> Some()
+  let s = wrapped
+    .unwrap()
+    .len()
+  if true
+    && n > 0 {
+    print(s)
+  }
+  else { print(0) }
+}

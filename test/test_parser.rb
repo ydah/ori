@@ -18,11 +18,21 @@ class TestParser < Minitest::Test
     define_method("test_snapshot_#{name}") do
       sexp = Ori::Parser.parse(File.read(path), path: path).ast.to_sexp
       snap = File.join(SNAPSHOTS, "#{name}.sexp")
-      if ENV["UPDATE"] || !File.exist?(snap)
+      if ENV["UPDATE"] == "1"
         File.write(snap, sexp + "\n")
         skip "snapshot written: #{snap}"
       end
       assert_equal File.read(snap).chomp, sexp
+    end
+  end
+
+  Dir["#{FIXTURES}/err/*.ori"].each do |path|
+    name = File.basename(path, ".ori")
+    define_method("test_diagnostics_#{name}") do
+      result = Ori::Parser.parse(File.read(path), path: path)
+      refute result.success?
+      diagnostics = result.diagnostics.map { |d| "#{d.loc} #{d.code} #{d.message}\n" }.join
+      assert_equal File.read("#{SNAPSHOTS}/#{name}.diag"), diagnostics
     end
   end
 

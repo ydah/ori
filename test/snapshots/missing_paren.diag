@@ -1,0 +1,3 @@
+30...33 E0100 unexpected `let`, expected `)`
+30...30 N0101 inserted ")" to continue parsing
+30...30 N0101 inserted "newline" to continue parsing

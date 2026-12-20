@@ -6,3 +6,8 @@
 /ext/ori/parser.c
 /ext/ori/parser.h
 /ext/ori/parser.output
+
+/.bundle/
+/vendor/bundle/
+/vendor/cache/
+/Gemfile.lock

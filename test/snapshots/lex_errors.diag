@@ -1,0 +1,4 @@
+22...35 E0002 unterminated string literal
+46...47 E0001 invalid character '#'
+48...49 E0100 unexpected `}`
+48...48 N0101 inserted "identifier" to continue parsing

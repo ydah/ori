@@ -7,7 +7,7 @@ BUILD   := build
 
 export LANG := C.UTF-8
 
-.PHONY: all parser diagram clean asan
+.PHONY: check all parser diagram clean asan
 
 all: $(BUILD)/ori_parse
 
@@ -18,12 +18,16 @@ $(SRC_DIR)/parser.c $(SRC_DIR)/parser.h: $(SRC_DIR)/parser.y
 
 parser: $(SRC_DIR)/parser.c
 
+check: $(BUILD)/ori_parse
+	$(BUILD)/ori_parse --tokens test/fixtures/newlines.ori > $(BUILD)/newlines.tsv
+	cut -f1,2 $(BUILD)/newlines.tsv | diff -u test/snapshots/newlines.tokens -
+
 $(BUILD):
 	mkdir -p $(BUILD)
 
 $(SRC_DIR)/parser.c: | $(BUILD)
 
-$(BUILD)/ori_parse: $(SRC_DIR)/parser.c $(SRC_DIR)/lexer.c $(SRC_DIR)/ast.c tools/ori_parse.c | $(BUILD)
+$(BUILD)/ori_parse: $(SRC_DIR)/parser.c $(SRC_DIR)/lexer.c $(SRC_DIR)/ast.c $(SRC_DIR)/ast.h $(SRC_DIR)/node_kinds.def tools/ori_parse.c | $(BUILD)
 	$(CC) $(CFLAGS) -I$(SRC_DIR) -o $@ $(SRC_DIR)/parser.c $(SRC_DIR)/lexer.c $(SRC_DIR)/ast.c tools/ori_parse.c
 
 # Check the parser with AddressSanitizer and UndefinedBehaviorSanitizer.
