@@ -97,6 +97,14 @@ class TestLSPSymbols < Minitest::Test
     assert_empty visible('fn f() { missing().^x }', :expression)
   end
 
+  def test_inferred_grammar_exposes_only_public_entry_points
+    grammar = "grammar G { rule hidden = any pub rule wrap[x] = x pub rule start = hidden }; "
+    members = visible(grammar + "fn f() { [G][0].^start }", :expression)
+    assert_equal ["start"], members.keys
+    assert_equal grammar.index("start"), members["start"].loc.begin
+    assert_equal members.keys, visible(grammar + "fn f() { G.^start }", ["G"]).keys
+  end
+
   def test_imported_complex_member_locations
     source = "pub struct P { x: Int }; pub fn P.get(self) -> Int { self.x }; pub fn make() -> P { P(1) }"
     code = "import dep as d; struct P { wrong: Int }; fn f() { d.make().^get() }"

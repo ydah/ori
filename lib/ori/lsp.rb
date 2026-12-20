@@ -13,10 +13,11 @@ module Ori
       completionProvider: { triggerCharacters: ["."] }
     }.freeze
     IDENTIFIER = /\A(?:[a-zA-Z_]|[^[:ascii:]])(?:\w|[^[:ascii:]])*\z/
+    KEYWORDS = %w[as break continue else enum false fn for if import in let match pub return struct true var while
+                  grammar type test rule token skip].freeze
     BUILTINS = {
       3 => %w[print eprint panic abs assert assert_eq assert_snapshot],
-      14 => %w[as break continue else enum false fn for if import in let match pub return struct true var while
-               grammar type test rule token skip],
+      14 => KEYWORDS,
       20 => %w[Some None Ok Err],
       25 => Types::Checker::ARITY.keys
     }.flat_map { |kind, labels| labels.map { [_1, kind] } }.to_h.freeze
@@ -148,7 +149,8 @@ module Ori
         i -= 2
       end
       word = word.begin...(word.end - 1) if completion
-      context = word.size.zero? ? Source.new(text, path: source.path) : source
+      placeholder = completion && (word.size.zero? || (receiver && KEYWORDS.include?(source.slice(word))))
+      context = placeholder ? Source.new(text, path: source.path) : source
       [word, receiver, context]
     end
 

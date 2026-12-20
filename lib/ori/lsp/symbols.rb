@@ -29,14 +29,22 @@ module Ori
 
       private
 
-      def incomplete?(node)
-        node.type == :missing || node.type == :error || node.children.any? { _1 && incomplete?(_1) }
+      def recover_statements(node)
+        return if node.type == :missing || node.type == :error
+        sequence = node.type == :program || node.type == :block
+        children = node.children.map do |child|
+          next unless child
+          recovered = recover_statements(child)
+          return unless recovered || sequence
+          recovered
+        end
+        children.compact! if sequence
+        node.with(children: children.freeze)
       end
 
       def inferred_members(parsed, offset)
         unless parsed.success?
-          decls = parsed.ast.children.reject { incomplete?(_1) }
-          parsed = ParseResult.new(parsed.ast.with(children: decls), [], parsed.source)
+          parsed = ParseResult.new(recover_statements(parsed.ast), [], parsed.source)
         end
         ast = Resolve.link(parsed, sources: @sources).ast
         checker = Types::Checker.new(@source)
@@ -54,6 +62,8 @@ module Ori
           name = decl[0]
           if decl.type == :struct_decl && name.value == type.name
             decl[2].children.each { add(names, _1[0], :field, source) }
+          elsif decl.type == :grammar_decl && type.name == "grammar #{name.value}"
+            names.merge!(rules(decl, source, public_only: true))
           elsif decl.type == :fn_decl && name.type == :method_name && name[0].value == type.name
             add(names, name[1], :method, source)
           end
@@ -141,7 +151,8 @@ module Ori
 
       def rules(grammar, source, public_only: false)
         grammar[1].children.each_with_object({}) do |rule, names|
-          next unless rule.type == :rule_decl && (!public_only || rule[1])
+          next unless rule.type == :rule_decl
+          next if public_only && (!rule[1] || rule[3]&.children&.any?)
           add(names, rule[2], :function, source)
         end
       end

@@ -102,6 +102,24 @@ class TestLSP < Minitest::Test
     assert_equal prefix.length + 1, items.first.dig(:textEdit, :range, :end, :character)
   end
 
+  def test_member_prefix_that_is_also_a_keyword
+    prefix = 'fn main() { let nums = ["a": 1]; nums.in'
+    items = session(opened(prefix + " }"), query(:completion, prefix)).last.fetch(:result)
+    assert_equal ["insert"], items.map { _1[:label] }
+  end
+
+  def test_completion_in_method_declaration_keeps_the_declared_name
+    prefix = "struct P { x: Int }; fn P.value"
+    items = session(opened(prefix + "(self) -> Int { self.x }"), query(:completion, prefix)).last.fetch(:result)
+    assert_equal ["value"], items.map { _1[:label] }
+  end
+
+  def test_incomplete_sibling_statements_do_not_hide_member_types
+    prefix = "struct P { x: Int }; fn f(p: P) { let = 3; print(p."
+    items = session(opened(prefix + "x); let y = }"), query(:completion, prefix)).last.fetch(:result)
+    assert_equal ["x"], items.map { _1[:label] }
+  end
+
   def test_inferred_import_uses_the_right_type_and_tracks_edits
     dep = URI.sub("main.ori", "lib.ori")
     lib = 'pub struct P { name: String }; pub fn make() -> P { P("a") }'
