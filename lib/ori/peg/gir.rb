@@ -8,7 +8,7 @@ module Ori
     #   inherit: after linking, copies the rules of parent grammars into grammars that use `extends`.
     module GIR
       KNOWN_ATTRIBUTES = %w[memo override expect word doc manual_recovery highlight symbol fold scope def ref
-                            backend].freeze
+                            backend tight].freeze
       LEVEL_KINDS = %w[left right nonassoc prefix postfix].freeze
 
       module_function
@@ -51,9 +51,11 @@ module Ori
           # Syntax tree types compare, hash and print by structure (design 10.6).
           derive = GIR.node(:attribute, [GIR.ident("derive", @decl.loc, :magic),
                                          GIR.node(:list, %w[Eq Hash Show].map { GIR.ident(_1, @decl.loc, :const) }, @decl.loc)], @decl.loc)
+          syntax = GIR.node(:attribute, [GIR.ident("syntax", @decl.loc, :magic),
+                                         GIR.node(:list, [GIR.ident(@decl[0].value, @decl.loc, :const)], @decl.loc)], @decl.loc)
           enums.map do |enum|
             enum = GIR.node(:pub, [enum], enum.loc) if @public
-            GIR.node(:attributed, [GIR.node(:list, [derive], enum.loc), enum], enum.loc)
+            GIR.node(:attributed, [GIR.node(:list, [derive, syntax], enum.loc), enum], enum.loc)
           end + [GIR.rewrap(top, grammar)]
         end
 

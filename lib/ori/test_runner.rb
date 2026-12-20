@@ -13,8 +13,14 @@ module Ori
       PEG.coverage = {} if @coverage
       interp = Interp.new(source: @source) { |value, site| snapshot(value, site) }.load(ast)
       total = failed = 0
+      seed = Integer(ENV.fetch("ORI_SEED", Random.new_seed % 1_000_000))
       ast.children.each do |node|
         test = node.decl
+        if test.type == :prop_decl
+          total += 1
+          failed += 1 unless run_prop(interp, test, seed)
+          next
+        end
         next unless test.type == :test_decl
         total += 1
         @test_number = total
@@ -33,6 +39,18 @@ module Ori
       failed.zero? ? 0 : 1
     ensure
       PEG.coverage = nil
+    end
+
+    PROP_CASES = 100
+
+    def run_prop(interp, prop, seed)
+      interp.run_prop(prop, Random.new(seed), Integer(ENV.fetch("ORI_PROP_CASES", PROP_CASES)))
+      puts "ok #{prop[0].value}"
+      true
+    rescue Interp::RuntimeError => e
+      warn "failed #{prop[0].value} (ORI_SEED=#{seed})"
+      warn Diagnostic.new("E0900", e.message, e.loc || prop.loc, @source).render
+      false
     end
 
     # Alternatives that no test matched need a test, or can never be chosen.

@@ -47,6 +47,18 @@ class TestCLI < Minitest::Test
     end
   end
 
+  def test_failing_prop_reports_value_and_seed
+    file('prop "small" for n in gen.int(0, 100) { assert(n < 50) }') do |path|
+      ENV["ORI_SEED"] = "7"
+      status, out, err = cli("test", path)
+      assert_equal [1, "1 of 1 test failed\n"], [status, out]
+      assert_includes err, "failed small (ORI_SEED=7)"
+      assert_match(/failing value: \d+/, err)
+    ensure
+      ENV.delete("ORI_SEED")
+    end
+  end
+
   def test_runtime_error
     file("fn main() { print(1 / 0) }") do |path|
       status, _, err = cli("run", path)

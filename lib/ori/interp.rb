@@ -4,6 +4,7 @@ require_relative "interp/compiler"
 require_relative "interp/patterns"
 require_relative "interp/stdlib"
 require_relative "interp/quotes"
+require_relative "peg/printer"
 
 module Ori
   class Interp
@@ -28,6 +29,9 @@ module Ori
     Namespace = Data.define(:members)
     Closure = Data.define(:params, :body, :env)
     Builtin = Data.define(:params, :fn)
+    # A generator of random values for prop tests
+    Gen = Data.define(:draw)
+    Generators = Class.new
 
     # The methods of Eq, Hash and Show that every built-in type has and @derive gives
     STRUCTURAL = {
@@ -88,6 +92,8 @@ module Ori
       @quote_templates = {}.compare_by_identity
       @quote_types = {}.compare_by_identity
       @rewrite_limit = REWRITE_LIMIT
+      @printable = {}
+      @printers = {}
       install_builtins
     end
 
@@ -122,6 +128,23 @@ module Ori
       raise RuntimeError.new(stringify(failure.value), failure.loc)
     end
 
+    # Runs a prop's block on values from its generator; a failure names the value it failed on.
+    def run_prop(decl, random, cases)
+      gen = evaluate(decl[2])
+      cases.times do
+        value = gen.draw.(random)
+        begin
+          failure = catch(:return) do
+            evaluate(decl[3], bind(decl[1], value))
+            nil
+          end
+          raise RuntimeError.new(stringify(failure.value), failure.loc) if failure
+        rescue RuntimeError => e
+          raise RuntimeError.new("#{e.message}\nfailing value: #{Interp.show(value)}", e.loc)
+        end
+      end
+    end
+
     private
 
     def declare(d)
@@ -150,6 +173,8 @@ module Ori
         constructor(name, name, d[2].children.map { _1[0].value })
       when :enum_decl
         derive(d)
+        syntax = (@attributes&.fetch(d, []) || []).find { _1[0].value == "syntax" }
+        @printable[name] = syntax[1][0].value if syntax
         members = d[2].children.to_h do |v|
           ctor = v[0].value
           constructor(name, ctor, v[1] ? v[1].children.map { _1[0]&.value } : [], variant: true)

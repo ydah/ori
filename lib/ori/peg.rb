@@ -21,7 +21,7 @@ module Ori
     end
 
     class Grammar
-      attr_reader :diagnostics, :declaration
+      attr_reader :diagnostics, :declaration, :interp
 
       # attributes: those written on the grammar declaration, such as @backend(lr)
       def initialize(declaration, source, interp = nil, attributes: [])

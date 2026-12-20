@@ -35,6 +35,12 @@ module Ori
           nil
         end,
         "String" => Namespace.new({ "from_code" => builtin { |c| c.chr(Encoding::UTF_8) } }),
+        "Doc" => Namespace.new({
+          "text" => builtin { |s| Pretty::Text.new(s) }, "line" => builtin { Pretty::LINE },
+          "softline" => builtin { Pretty::SOFTLINE }, "nest" => builtin { |i, d| Pretty::Nest.new(i, d) },
+          "group" => builtin { |d| Pretty::Group.new(d) }, "concat" => builtin { |ds| Pretty::Concat.new(ds) }
+        }),
+        "gen" => Generators.new,
         "Strategy" => Namespace.new(%w[BottomUp TopDown Innermost Once].to_h { [_1, Variant.new("Strategy::#{_1}", [])] }),
         "\0quote" => builtin { |node, *values| quote_value(node, values) },
         "Float" => Namespace.new({ "nan" => builtin { Float::NAN }, "infinity" => builtin { Float::INFINITY } }),
@@ -77,6 +83,12 @@ module Ori
     def member(v, name)
       if v.is_a?(Variant) && (field = @fields[v.name]&.index(name))
         return v.fields[field]
+      end
+      if %w[print pretty].include?(name) && v.is_a?(Variant) && (grammar = @printable[type_name(v)])
+        printer = @printers[grammar] ||= PEG::Printer.new(@globals.fetch(grammar))
+        rule = printer.rule_for(type_name(v))
+        return builtin { printer.print(v, rule, 80) } if name == "print"
+        return builtin("width") { |width| printer.print(v, rule, width) }
       end
       unless @attrs.empty?
         code = @attrs[[type_name(v), name]]
@@ -124,6 +136,9 @@ module Ori
         when "render" then return builtin { v.render }
         end
       when PEG::Grammar then return v.parser(name)
+      when Pretty::Text, Pretty::Line, Pretty::Nest, Pretty::Group, Pretty::Concat
+        return builtin("width") { |width| Pretty.render(v, width) } if name == "render"
+      when Generators then return generator(name)
       when Rewriter
         return builtin("value", "strategy") { |value, strategy| rewrite(v, value, strategy) } if name == "apply"
       when PEG::Parser, LR::Parser
@@ -151,6 +166,22 @@ module Ori
         return builtin { v.render } if name == "render"
       end
       raise RuntimeError, "undefined member `#{name}`"
+    end
+
+    def generator(name)
+      case name
+      when "int" then builtin("min", "max") { |lo, hi| Gen.new(->(r) { r.rand(lo..hi) }) }
+      when "bool" then builtin { Gen.new(->(r) { r.rand(2).zero? }) }
+      when "one_of" then builtin { |xs| Gen.new(->(r) { xs.sample(random: r) }) }
+      when "list" then builtin("elem", "max") { |g, max| Gen.new(->(r) { Array.new(r.rand(0..max)) { g.draw.(r) } }) }
+      else
+        @globals.each_value do |g|
+          next unless g.is_a?(PEG::Grammar) && g.declaration[1].children.any? { _1.type == :rule_decl && _1[2].value == name }
+          printer = @printers[g.declaration[0].value] ||= PEG::Printer.new(g)
+          return builtin("depth") { |depth| Gen.new(->(r) { printer.generate(name, depth, r) }) }
+        end
+        raise RuntimeError, "undefined member `#{name}`"
+      end
     end
 
     def option(value) = value ? Variant.new("Some", [value]) : @globals["None"]

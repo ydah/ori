@@ -20,7 +20,7 @@ module Ori
       include Quotes
 
       ARITY = { "List" => 1, "Map" => 2, "Result" => 2, "Option" => 1, "Parser" => 1, "SyntaxTree" => 1, "Rewrite" => 1,
-                **%w[Int Float Bool Char String Span Source Diagnostic ParseError Syntax Strategy].to_h { [_1, 0] } }.freeze
+                "Gen" => 1, **%w[Int Float Bool Char String Span Source Diagnostic ParseError Syntax Strategy Doc].to_h { [_1, 0] } }.freeze
 
       def initialize(source)
         @source = source
@@ -37,6 +37,7 @@ module Ori
         @params = {}
         @impl_bodies = []
         @attr_types = {}
+        @printable = {}
         @decl_attributes = {}.compare_by_identity
         builtins
         builtin_traits
@@ -79,6 +80,11 @@ module Ori
           end
         end
         decls.each { derive(_1, @decl_attributes.fetch(_1, [])) if %i[struct_decl enum_decl].include?(_1.type) }
+        # Syntax tree types of @ast grammars print through their grammar.
+        decls.each do |d|
+          next unless d.type == :enum_decl && @decl_attributes.fetch(d, []).any? { _1[0].value == "syntax" }
+          @printable[d[0].value] = true
+        end
         decls.each { declare_fn(_1) if _1.type == :fn_decl }
         decls.each { declare_rewrite(_1) if _1.type == :rewrite_decl }
         decls.each { declare_impl(_1) if _1.type == :impl_decl }
@@ -89,6 +95,13 @@ module Ori
           case d.type
           when :fn_decl then check_fn(d)
           when :test_decl then function(:test) { infer(d[1]) }
+          when :prop_decl
+            elem = Variable.new
+            infer(d[2], type("Gen", elem))
+            function(:test) do
+              bind_pattern(d[1], elem)
+              infer(d[3])
+            end
           when :trait_decl then check_trait_defaults(d)
           when :attr_decl then check_attr(d)
           when :rewrite_decl then check_rewrite(d)

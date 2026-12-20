@@ -23,14 +23,15 @@ module Ori
           "Span" => fn(INT, INT, SPAN, labels: %w[start end]),
           "print" => fn(a, UNIT), "eprint" => fn(a, UNIT), "panic" => fn(STRING, NEVER),
           "abs" => fn(INT, INT), "assert" => fn(BOOL, UNIT), "assert_eq" => fn(a, a, UNIT),
-          "assert_snapshot" => fn(a, UNIT)
+          "assert_snapshot" => fn(a, UNIT),
+          "Doc" => type("DocType"), "gen" => type("GenNamespace")
         }
         builtin.each { |name, t| @scopes.last[name] = Binding.new(Scheme.new([a], t), false) }
         @constructors.each_value do |ctors|
           ctors.each { |name, scheme| @scopes.last[name] = Binding.new(scheme, false) }
         end
         # Declarations may shadow built-in namespaces such as Float.
-        @shadowable = %w[String Float].to_h { [_1, @scopes.last[_1]] }
+        @shadowable = %w[String Float Doc gen].to_h { [_1, @scopes.last[_1]] }
       end
 
       def qualified_constructor(owner, id)
@@ -64,6 +65,10 @@ module Ori
         # Nodes of a type with attributes know their nearest ancestor of the same type.
         if name == "parent" && t.name != "Syntax" && @attr_types.each_key.any? { _1[0] == t.name }
           return option(t)
+        end
+        # print() fits lines in 80 columns, pretty(width:) in the given width.
+        if @printable[t.name] && %w[print pretty].include?(name)
+          return name == "print" ? fn(STRING) : fn(INT, STRING, labels: %w[width])
         end
         if (method = @methods[[t.name, name]])
           sig = method.instantiate
@@ -111,6 +116,12 @@ module Ori
           { "path" => STRING, "text" => STRING, "slice" => fn(SPAN, STRING),
             "line_col" => fn(INT, type("Tuple", INT, INT)) }
         when "Span" then { "start" => INT, "end" => INT }
+        when "DocType"
+          doc = type("Doc")
+          { "text" => fn(STRING, doc), "line" => fn(doc), "softline" => fn(doc), "nest" => fn(INT, doc, doc),
+            "group" => fn(doc, doc), "concat" => fn(list(doc), doc) }
+        when "Doc" then { "render" => fn(INT, type("String"), labels: %w[width]) }
+        when "GenNamespace" then generators
         when "Parser"
           { "parse" => fn(STRING, result(a, PARSE_ERROR)), "parse_source" => fn(SOURCE, result(a, PARSE_ERROR)),
             "parse_partial" => fn(STRING, type("Tuple", option(a), list(DIAGNOSTIC))), "trace" => fn(STRING, STRING),
@@ -129,6 +140,22 @@ module Ori
             "labels" => list(type("Tuple", SPAN, STRING)), "notes" => list(STRING), "render" => fn(STRING) }
         else {}
         end
+      end
+
+      # gen.int(min, max), gen.bool(), gen.one_of(xs), gen.list(g, max), and gen.rule(depth: n) for
+      # each rule that builds a syntax tree type
+      def generators
+        x = Variable.new
+        gen = ->(t) { type("Gen", t) }
+        members = { "int" => fn(INT, INT, gen.(INT), labels: %w[min max]), "bool" => fn(gen.(BOOL)),
+                    "one_of" => fn(list(x), gen.(x)), "list" => fn(gen.(x), INT, gen.(list(x)), labels: %w[elem max]) }
+        @grammars.each_value do |rules|
+          rules.each do |name, rule|
+            ret = rule.ret.resolve
+            members[name] ||= fn(INT, gen.(ret), labels: %w[depth]) if rule.params.empty? && @printable[ret.name]
+          end
+        end
+        members
       end
     end
   end

@@ -18,7 +18,7 @@ class TestLang < Minitest::Test
     end
   end
 
-  Dir[File.expand_path("fixtures/lang/*.ori", __dir__)].each do |path|
+  (Dir[File.expand_path("fixtures/lang/*.ori", __dir__)] + [File.expand_path("fixtures/v1/roundtrip.ori", __dir__)]).each do |path|
     define_method("test_ori_test_#{File.basename(path, '.ori')}") do
       out, err = capture_io { assert_equal 0, Ori::CLI.start(["test", path]) }
       assert_match(/^0 of /, out, err)
@@ -28,6 +28,6 @@ class TestLang < Minitest::Test
   def test_grammar_coverage_lists_unmatched_alternatives
     out, = capture_io { Ori::CLI.start(["test", "--grammar-coverage", File.expand_path("fixtures/lang/mini.ori", __dir__)]) }
     assert_match(/grammar coverage: \d+ of \d+ alternatives matched/, out)
-    assert_includes out, "rule `term` alternative 3 never matched"
+    assert_includes out, "rule `ident_char` alternative 2 never matched"
   end
 end

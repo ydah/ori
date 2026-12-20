@@ -59,3 +59,11 @@ test "marks what it cannot parse" {
   let fixed = tree.edit(Span(10, 10), "2")
   assert_eq(fixed.diagnostics.len(), 0)
 }
+
+prop "prints trees that parse back to themselves" for b in gen.block(depth: 4) {
+  assert(Mini.block.parse(b.print())? == b)
+}
+
+test "prints with brackets lined up" {
+  assert_eq(Mini.block.parse("{let x=1;{x-1;}}")?.pretty(width: 12), "{ let x = 1;\n  { x - 1; }\n}")
+}
