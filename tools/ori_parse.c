@@ -18,8 +18,8 @@ int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "-q") == 0) quiet = 1;
     else if (strcmp(argv[i], "--tokens") == 0) tokens = 1;
-#if YYDEBUG
-    else if (strcmp(argv[i], "--trace") == 0) yydebug = 1;
+#if ORI_YYDEBUG
+    else if (strcmp(argv[i], "--trace") == 0) ori_yydebug = 1;
 #endif
     else path = argv[i];
   }
@@ -39,10 +39,10 @@ int main(int argc, char **argv) {
   ori_parser_init(&p, src, (int)len);
   if (tokens) {
     /* Run only the lexer and print one token per line for snapshot tests. */
-    YYSTYPE v;
-    YYLTYPE l;
+    ORI_YYSTYPE v;
+    ORI_YYLTYPE l;
     int tok;
-    while ((tok = yylex(&v, &l, &p)) != END_OF_INPUT) {
+    while ((tok = ori_yylex(&v, &l, &p)) != END_OF_INPUT) {
       int line, col;
       line_col(src, l.start, &line, &col);
       printf("%d:%d\t%s\t%.*s\n", line, col, ori_token_name(tok), l.end - l.start, src + l.start);

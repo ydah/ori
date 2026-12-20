@@ -11,7 +11,7 @@
 #include "ast.h"
 #include "parser.h"
 
-_Static_assert(sizeof(YYSTYPE) == sizeof(((ori_lexer *)0)->pend_val), "pend_val must match YYSTYPE");
+_Static_assert(sizeof(ORI_YYSTYPE) == sizeof(((ori_lexer *)0)->pend_val), "pend_val must match ORI_YYSTYPE");
 
 #define CUR(lx)     ((lx)->pos < (lx)->len ? (unsigned char)(lx)->src[(lx)->pos] : 0)
 #define PEEK(lx, k) ((lx)->pos + (k) < (lx)->len ? (unsigned char)(lx)->src[(lx)->pos + (k)] : 0)
@@ -161,7 +161,7 @@ static char *scratch(ori_lexer *lx, int need) {
   return lx->scratch;
 }
 
-static int scan_string_body(ori_parser *p, YYSTYPE *lval, int start, int first) {
+static int scan_string_body(ori_parser *p, ORI_YYSTYPE *lval, int start, int first) {
   ori_lexer *lx = &p->lex;
   char *buf = scratch(lx, 64);
   int n = 0;
@@ -192,7 +192,7 @@ static int scan_string_body(ori_parser *p, YYSTYPE *lval, int start, int first) 
   return first ? STRING : STR_TAIL;
 }
 
-static int scan_number(ori_parser *p, YYSTYPE *lval, int start) {
+static int scan_number(ori_parser *p, ORI_YYSTYPE *lval, int start) {
   ori_lexer *lx = &p->lex;
   int base = 10, is_float = 0, exponent = 0;
   if (CUR(lx) == '0' && (PEEK(lx, 1) == 'x' || PEEK(lx, 1) == 'b')) {
@@ -266,7 +266,7 @@ static int skip_trivia(ori_parser *p) {
   }
 }
 
-static int scan(ori_parser *p, YYSTYPE *lval, YYLTYPE *lloc) {
+static int scan(ori_parser *p, ORI_YYSTYPE *lval, ORI_YYLTYPE *lloc) {
   ori_lexer *lx = &p->lex;
   int start = lx->pos;
   int c = CUR(lx);
@@ -396,7 +396,7 @@ static int scan(ori_parser *p, YYSTYPE *lval, YYLTYPE *lloc) {
   return -1; /* The caller retries. */
 }
 
-int yylex(YYSTYPE *lval, YYLTYPE *lloc, ori_parser *p) {
+int ori_yylex(ORI_YYSTYPE *lval, ORI_YYLTYPE *lloc, ori_parser *p) {
   ori_lexer *lx = &p->lex;
   if (lx->has_pending) {
     lx->has_pending = 0;
@@ -412,9 +412,9 @@ int yylex(YYSTYPE *lval, YYLTYPE *lloc, ori_parser *p) {
     crossed |= skip_trivia(p);
     /* Decide how to handle the newline using the delimiter stack before reading the next token. */
     int significant = crossed && newline_significant(lx);
-    YYSTYPE v;
+    ORI_YYSTYPE v;
     memset(&v, 0, sizeof v);
-    YYLTYPE l;
+    ORI_YYLTYPE l;
     int tok = scan(p, &v, &l);
     if (tok < 0) continue;
     if (significant && can_end_stmt(lx->last) && !is_continuation(tok)) {

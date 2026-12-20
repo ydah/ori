@@ -28,21 +28,19 @@
 #define RETAG(node, k)    ((node)->kind = ORI_##k, (node))
 %}
 
+%define api.prefix {ori_yy}
+%define api.token.raw
+%start program
+
 %code requires {
 #include "ast.h"
-#define YYLTYPE ori_loc
-#define YYLTYPE_IS_DECLARED 1
-/* Avoid name collisions with yacc parsers in other extensions. */
-#define yyparse ori_yyparse
-#define yylex   ori_yylex
-#define yyerror ori_yyerror
-#define yydebug ori_yydebug
-#define yynerrs ori_yynerrs
+typedef ori_loc ORI_YYLTYPE;
+#define ORI_YYLTYPE_IS_DECLARED 1
 }
 
 %code provides {
-int  yylex(YYSTYPE *lval, YYLTYPE *lloc, ori_parser *p);
-void yyerror(YYLTYPE *lloc, ori_parser *p, const char *msg);
+int  ori_yylex(ORI_YYSTYPE *lval, ORI_YYLTYPE *lloc, ori_parser *p);
+void ori_yyerror(ORI_YYLTYPE *lloc, ori_parser *p, const char *msg);
 }
 
 %locations
@@ -54,6 +52,14 @@ void yyerror(YYLTYPE *lloc, ori_parser *p, const char *msg);
   ori_node *node;
   int op;
 }
+
+%printer {
+  if ($$) {
+    const char *op = ori_op_name($$->op);
+    fputs(ori_kind_name($$->kind), yyo);
+    if (op) fprintf(yyo, " %s", op);
+  }
+} <node>
 
 /*
  * Assign values and locations to tokens inserted during error recovery (-e) and report each insertion.
@@ -93,16 +99,16 @@ void yyerror(YYLTYPE *lloc, ori_parser *p, const char *msg);
 %token LPAREN "(" RPAREN ")" LBRACKET "[" RBRACKET "]" LBRACE "{" RBRACE "}"
 %token COMMA "," COLON ":" SEMI ";" DOT "." ASSIGN "=" QUESTION "?" BAR "|" AMP "&" CARET "^"
 
-%type <node> program top_item decl
-%type <node> import_decl module_path import_sel import_name import_as fn_decl fn_name type_params param ret_type
-%type <node> struct_decl field_decl enum_decl variant variant_field type_decl test_decl let_decl
-%type <node> type type_path type_annot
-%type <node> block stmt expr unary postfix primary arg string interp_parts lambda
-%type <node> if_expr match_expr match_arm map_entry
-%type <node> pattern pattern_alt pattern_primary literal_pat ctor_path pattern_field list_pat_item
-%type <node> grammar_decl grammar_item attribute rule_head rule_params rule_type pub_opt
-%type <node> peg_choice peg_alts peg_alt peg_seq peg_item peg_prefix peg_labeled peg_postfix peg_primary
-%type <op> rule_kind
+%nterm <node> program top_item decl
+%nterm <node> import_decl module_path import_sel import_name import_as fn_decl fn_name type_params param ret_type
+%nterm <node> struct_decl field_decl enum_decl variant variant_field type_decl test_decl let_decl
+%nterm <node> type type_path type_annot
+%nterm <node> block stmt expr unary postfix primary arg string interp_parts lambda
+%nterm <node> if_expr match_expr match_arm map_entry
+%nterm <node> pattern pattern_alt pattern_primary literal_pat ctor_path pattern_field list_pat_item
+%nterm <node> grammar_decl grammar_item attribute rule_head rule_params rule_type pub_opt
+%nterm <node> peg_choice peg_alts peg_alt peg_seq peg_item peg_prefix peg_labeled peg_postfix peg_primary
+%nterm <op> rule_kind
 
 /* ---- Precedence increases from top to bottom ---- */
 %right FAT_ARROW          /* The body of fn(x) => expr extends as far right as possible. */
@@ -446,12 +452,12 @@ peg_primary
 
 %%
 
-void yyerror(YYLTYPE *lloc, ori_parser *p, const char *msg) {
+void ori_yyerror(ORI_YYLTYPE *lloc, ori_parser *p, const char *msg) {
   ori_diag_add(p, *lloc, "E0100", "%s", msg);
 }
 
 int ori_parse(ori_parser *p) {
-  return yyparse(p);
+  return ori_yyparse(p);
 }
 
 /* Lexer tests use the token number to look up its display name, e.g. "identifier". */

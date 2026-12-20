@@ -64,10 +64,10 @@ static VALUE token_spans(VALUE self, VALUE src) {
   VALUE spans = rb_ary_new();
   ori_parser p;
   ori_parser_init(&p, RSTRING_PTR(src), (int)RSTRING_LEN(src));
-  YYSTYPE value;
-  YYLTYPE loc;
+  ORI_YYSTYPE value;
+  ORI_YYLTYPE loc;
   int token;
-  while ((token = yylex(&value, &loc, &p)) != END_OF_INPUT) {
+  while ((token = ori_yylex(&value, &loc, &p)) != END_OF_INPUT) {
     if (token != NL)
       rb_ary_push(spans, rb_range_new(INT2NUM(loc.start), INT2NUM(loc.end), 1));
   }

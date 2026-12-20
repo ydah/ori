@@ -7,7 +7,7 @@ BUILD   := build
 
 export LANG := C.UTF-8
 
-.PHONY: check all parser diagram clean asan
+.PHONY: check all parser grammar diagram clean asan
 
 all: $(BUILD)/ori_parse
 
@@ -18,10 +18,20 @@ $(SRC_DIR)/parser.c $(SRC_DIR)/parser.h: $(SRC_DIR)/parser.y
 
 parser: $(SRC_DIR)/parser.c
 
-check: $(BUILD)/ori_parse
-	$(LRAMA) interpret --assert $(SRC_DIR)/parser.y test/fixtures/sentences.txt
+check: $(BUILD)/ori_parse grammar
+	$(LRAMA) interpret --assert --no-eof --show-cst --format=json $(SRC_DIR)/parser.y \
+	  test/fixtures/sentences.txt > $(BUILD)/sentences.jsonl
 	$(BUILD)/ori_parse --tokens test/fixtures/newlines.ori > $(BUILD)/newlines.tsv
 	cut -f1,2 $(BUILD)/newlines.tsv | diff -u test/snapshots/newlines.tokens -
+	$(BUILD)/ori_parse -q --trace test/fixtures/newlines.ori 2> $(BUILD)/parser.trace
+	grep -Fq 'binary +' $(BUILD)/parser.trace
+
+grammar: | $(BUILD)
+	$(LRAMA) -W --report=all --report-file=$(BUILD)/parser.output \
+	  --graph-snapshot=$(BUILD)/parser.json -o /dev/null $(SRC_DIR)/parser.y
+	$(LRAMA) --only-preprocess $(SRC_DIR)/parser.y > $(BUILD)/expanded.y
+	$(LRAMA) diff --lookaheads --exit-code $(BUILD)/parser.json $(BUILD)/expanded.y
+	$(LRAMA) diff --new-lr-type=ielr --exit-code $(BUILD)/parser.json $(SRC_DIR)/parser.y
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -29,7 +39,7 @@ $(BUILD):
 $(SRC_DIR)/parser.c: | $(BUILD)
 
 $(BUILD)/ori_parse: $(SRC_DIR)/parser.c $(SRC_DIR)/lexer.c $(SRC_DIR)/ast.c $(SRC_DIR)/ast.h $(SRC_DIR)/node_kinds.def tools/ori_parse.c | $(BUILD)
-	$(CC) $(CFLAGS) -I$(SRC_DIR) -o $@ $(SRC_DIR)/parser.c $(SRC_DIR)/lexer.c $(SRC_DIR)/ast.c tools/ori_parse.c
+	$(CC) $(CFLAGS) -DORI_YYDEBUG=1 -I$(SRC_DIR) -o $@ $(SRC_DIR)/parser.c $(SRC_DIR)/lexer.c $(SRC_DIR)/ast.c tools/ori_parse.c
 
 # Check the parser with AddressSanitizer and UndefinedBehaviorSanitizer.
 asan: $(SRC_DIR)/parser.c | $(BUILD)
