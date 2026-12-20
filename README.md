@@ -79,10 +79,37 @@ Run this command only to create snapshots or accept changes to the expected outp
 exe/ori test --update-snapshots test/fixtures/ok/calc_grammar.ori
 ```
 
+## Format source files
+
+`ori fmt FILE` uses two spaces per indentation level and adjusts spacing around operators and delimiters.
+It parses the formatted source again and writes the file only if the syntax tree matches the original.
+It leaves symbolic links and files with syntax errors untouched.
+
+| Command | Behavior |
+| --- | --- |
+| `exe/ori fmt sum.ori` | Format the file in place. |
+| `exe/ori fmt --check sum.ori` | Leave the file unchanged. Exit with 0 if already formatted or 1 if formatting is needed or an error occurs. |
+| `exe/ori fmt - < sum.ori` | Read from standard input and write the formatted source to standard output. |
+
+## Use diagnostics and formatting in an editor
+
+Configure your editor's LSP client to run `ori lsp` for `.ori` files.
+To run from a local checkout, use the absolute path to `exe/ori` as the command and pass `lsp` as its argument.
+The language server communicates over standard input and output.
+
+When you open or edit a file, the server receives the full document and runs the same checks as `ori check`.
+If an imported file is open in the editor, the server includes unsaved changes in its checks.
+Formatting a document in the editor returns a set of edits that produces the same result as `ori fmt`.
+
 ## Develop Ori
 
 Ori's C extension uses the parser that Lrama generates from [parser.y](ext/ori/parser.y).
-Ruby implements the type checker, the interpreter, and the PEG runtime that executes user-defined grammars.
+The language server and formatter share this parser, so we test them alongside grammar changes and ship them in the same gem.
+Ori loads each Ruby module when you invoke the corresponding command.
+
+After type checking, the [compiler written in Ruby](lib/ori/interp/compiler.rb) translates functions and expressions into bytecode for the [C virtual machine](ext/ori/vm.c).
+Ori compiles the rules in a `grammar` block into [grammar bytecode](lib/ori/peg/ir.rb) for the [PEG virtual machine](ext/ori/peg_vm.c).
+Ruby handles built-in functions, pattern matching, memoization of grammar rules, and diagnostics.
 
 Ori uses the [master branch of ruby/lrama](https://github.com/ruby/lrama/tree/master).
 To update Lrama locally, run `bundle update lrama --conservative` and regenerate the parser with `bundle exec rake -B parser`.
