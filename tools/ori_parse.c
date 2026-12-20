@@ -13,17 +13,18 @@ static void line_col(const char *src, int off, int *line, int *col) {
 }
 
 int main(int argc, char **argv) {
-  int quiet = 0, tokens = 0;
+  int quiet = 0, tokens = 0, sentence = 0;
   const char *path = NULL;
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "-q") == 0) quiet = 1;
     else if (strcmp(argv[i], "--tokens") == 0) tokens = 1;
+    else if (strcmp(argv[i], "--sentence") == 0) sentence = 1;
 #if ORI_YYDEBUG
     else if (strcmp(argv[i], "--trace") == 0) ori_yydebug = 1;
 #endif
     else path = argv[i];
   }
-  if (!path) { fprintf(stderr, "usage: ori_parse [-q] [--tokens] [--trace] FILE\n"); return 2; }
+  if (!path) { fprintf(stderr, "usage: ori_parse [-q] [--tokens|--sentence] [--trace] FILE\n"); return 2; }
 
   FILE *f = fopen(path, "rb");
   if (!f) { perror(path); return 2; }
@@ -37,19 +38,25 @@ int main(int argc, char **argv) {
 
   ori_parser p;
   ori_parser_init(&p, src, (int)len);
-  if (tokens) {
-    /* Run only the lexer and print one token per line for snapshot tests. */
+  if (tokens || sentence) {
     ORI_YYSTYPE v;
     ORI_YYLTYPE l;
-    int tok;
+    int tok, first = 1;
     while ((tok = ori_yylex(&v, &l, &p)) != END_OF_INPUT) {
+      if (sentence) {
+        printf("%s%s", first ? "" : " ", ori_token_name(tok));
+        first = 0;
+        continue;
+      }
       int line, col;
       line_col(src, l.start, &line, &col);
       printf("%d:%d\t%s\t%.*s\n", line, col, ori_token_name(tok), l.end - l.start, src + l.start);
     }
+    if (sentence) puts(first ? "%empty" : "");
+    int status = sentence && p.ndiags ? 1 : 0;
     ori_parser_free(&p);
     free(src);
-    return 0;
+    return status;
   }
   int rc = ori_parse(&p);
   if (!quiet && p.root) ori_dump(p.root, 0, stdout);

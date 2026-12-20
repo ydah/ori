@@ -19,15 +19,19 @@ $(SRC_DIR)/parser.c $(SRC_DIR)/parser.h: $(SRC_DIR)/parser.y
 parser: $(SRC_DIR)/parser.c
 
 check: $(BUILD)/ori_parse grammar
+	cp test/fixtures/sentences.txt $(BUILD)/sentences.txt
+	set -e; for file in test/fixtures/ok/*.ori test/fixtures/ok/*/*.ori test/fixtures/newlines.ori; do \
+	  printf '+ '; $(BUILD)/ori_parse --sentence "$$file"; \
+	done >> $(BUILD)/sentences.txt
 	$(LRAMA) interpret --assert --no-eof --show-cst --format=json $(SRC_DIR)/parser.y \
-	  test/fixtures/sentences.txt > $(BUILD)/sentences.jsonl
+	  $(BUILD)/sentences.txt > $(BUILD)/sentences.jsonl
 	$(BUILD)/ori_parse --tokens test/fixtures/newlines.ori > $(BUILD)/newlines.tsv
 	cut -f1,2 $(BUILD)/newlines.tsv | diff -u test/snapshots/newlines.tokens -
 	$(BUILD)/ori_parse -q --trace test/fixtures/newlines.ori 2> $(BUILD)/parser.trace
 	grep -Fq 'binary +' $(BUILD)/parser.trace
 
 grammar: | $(BUILD)
-	$(LRAMA) -W --report=all --report-file=$(BUILD)/parser.output \
+	$(LRAMA) -W --report=all --report-file=$(BUILD)/grammar.output \
 	  --graph-snapshot=$(BUILD)/parser.json -o /dev/null $(SRC_DIR)/parser.y
 	$(LRAMA) --only-preprocess $(SRC_DIR)/parser.y > $(BUILD)/expanded.y
 	$(LRAMA) diff --lookaheads --exit-code $(BUILD)/parser.json $(BUILD)/expanded.y
@@ -48,6 +52,7 @@ asan: $(SRC_DIR)/parser.c | $(BUILD)
 
 diagram: | $(BUILD)
 	$(LRAMA) --diagram=$(BUILD)/grammar.html -o /dev/null $(SRC_DIR)/parser.y
+	test -s $(BUILD)/grammar.html
 
 clean:
 	rm -rf $(BUILD) $(SRC_DIR)/parser.c $(SRC_DIR)/parser.h

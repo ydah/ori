@@ -24,6 +24,7 @@ desc "Write HTML railroad diagrams to tmp/grammar.html"
 task :diagram do
   mkdir_p "tmp"
   sh({ "LANG" => "C.UTF-8" }, "lrama", "--diagram=tmp/grammar.html", "-o", File::NULL, "#{EXT_DIR}/parser.y")
+  abort "Lrama generated an empty railroad diagram" unless File.size?("tmp/grammar.html")
 end
 
 GEMSPEC = Gem::Specification.load("ori.gemspec")

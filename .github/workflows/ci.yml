@@ -22,5 +22,5 @@ jobs:
       - run: bundle exec rake parser compile test
       - run: bundle exec exe/ori test test/fixtures/ok/calc_grammar.ori
       - run: bundle exec rake build
-      - run: bundle exec make check asan
+      - run: bundle exec make check diagram asan
       - run: N=500 ruby tools/fuzz.rb
