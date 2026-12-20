@@ -16,8 +16,8 @@ require_relative "ori/peg"
 require_relative "ori/types/checker"
 
 module Ori
-  def self.check(text, path: "(input)")
-    result = Resolve.link(Parser.parse(text, path: path))
+  def self.check(text, path: "(input)", sources: {})
+    result = Resolve.link(Parser.parse(text, path: path), sources: sources)
     return result unless result.success?
 
     result.ast.children.each do |node|

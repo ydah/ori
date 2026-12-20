@@ -2,9 +2,9 @@
 
 module Ori
   module Resolve
-    def self.link(result)
+    def self.link(result, sources: {})
       return result unless result.success?
-      Modules.new(result).link
+      Modules.new(result, sources).link
     end
 
     class Modules
@@ -14,7 +14,8 @@ module Ori
         "std/string" => %w[len slice split join chars starts_with to_int to_int_checked to_float]
       }.freeze
 
-      def initialize(result)
+      def initialize(result, sources)
+        @sources = sources
         @root = result
         @loaded = {}
         @errors = []
@@ -75,7 +76,8 @@ module Ori
         else
           path = File.expand_path("#{name}.ori", File.dirname(source.path))
           unless @loaded.key?(path)
-            result = Parser.parse(File.read(path, encoding: "UTF-8"), path: path)
+            text = @sources.fetch(path) { File.read(path, encoding: "UTF-8") }
+            result = Parser.parse(text, path: path)
             @errors.concat(result.diagnostics)
             return unless result.success?
             visit(result, path.delete_suffix(".ori"))

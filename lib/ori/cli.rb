@@ -14,10 +14,15 @@ module Ori
         check FILE                     Check names, types, and grammars
         test [--update-snapshots] FILE Run tests in declaration order
         repl [FILE]                    Try expressions and grammars interactively
+        lsp                            Start the language server over stdin and stdout
     TEXT
 
     def start(argv)
       cmd, *args = argv
+      if cmd == "lsp" && args.empty?
+        require_relative "lsp"
+        return LSP.new.run
+      end
       update = args.delete("--update-snapshots") if cmd == "test"
       return REPL.new.run(args.first) if cmd == "repl" && args.size <= 1
       unless %w[run parse check test].include?(cmd) && args.size == 1
