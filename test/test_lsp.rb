@@ -26,13 +26,74 @@ class TestLSP < Minitest::Test
   def session(*messages)
     replies = exchange({ id: 1, method: "initialize", params: {} }, { method: "initialized", params: {} },
                        *messages, { id: 9, method: "shutdown" }, { method: "exit" })
-    assert_equal 1, replies.shift.dig(:result, :capabilities, :textDocumentSync)
+    capabilities = replies.shift.dig(:result, :capabilities)
+    assert_equal 1, capabilities[:textDocumentSync]
+    assert_equal true, capabilities[:definitionProvider]
+    assert_equal ["."], capabilities.dig(:completionProvider, :triggerCharacters)
     assert_equal({ jsonrpc: "2.0", id: 9, result: nil }, replies.pop)
     replies
   end
 
   def opened(text, uri = URI)
     { method: "textDocument/didOpen", params: { textDocument: { uri: uri, version: 1, text: text } } }
+  end
+
+  def query(method, prefix, id = 2)
+    position = { line: prefix.count("\n"), character: prefix.split("\n", -1).last.to_s.encode("UTF-16LE").bytesize / 2 }
+    { id: id, method: "textDocument/#{method}", params: { textDocument: { uri: URI }, position: position } }
+  end
+
+  def test_completion_and_definition_use_utf16_and_local_scope
+    prefix = 'fn main() { print("😀"); let price = 3; print(pr'
+    replies = session(opened(prefix + "ice) }"), query(:completion, prefix), query(:definition, prefix, 3))
+    items = replies[-2].fetch(:result)
+    assert_equal %w[price print], items.map { _1[:label] }.sort
+    edit = items.find { _1[:label] == "price" }.fetch(:textEdit)
+    assert_equal "price", edit[:newText]
+    assert_equal prefix.length - 1, edit.dig(:range, :start, :character)
+    assert_equal prefix.length + 4, edit.dig(:range, :end, :character)
+    start = prefix.index("price") + 1
+    assert_equal({ uri: URI, range: { start: { line: 0, character: start }, end: { line: 0, character: start + 5 } } },
+                 replies.last.fetch(:result))
+  end
+
+  def test_dot_completion_and_definition_follow_unsaved_imports
+    dep = URI.sub("main.ori", "lib.ori")
+    prefix = "import lib as m\r\nfn main() { m."
+    replies = session(
+      opened("fn internal() {}\npub fn hello() {}", dep), opened(prefix + " }"), query(:completion, prefix),
+      { method: "textDocument/didChange", params: { textDocument: { uri: URI, version: 2 },
+                                                 contentChanges: [{ text: prefix + "hello() }" }] } },
+      query(:definition, prefix + "he", 3)
+    )
+    assert_equal ["hello"], replies.find { _1[:id] == 2 }.fetch(:result).map { _1[:label] }
+    assert_equal({ uri: dep, range: { start: { line: 1, character: 7 }, end: { line: 1, character: 12 } } },
+                 replies.last.fetch(:result))
+  end
+
+  def test_completion_in_an_unfinished_call_at_end_of_file
+    prefix = "fn f(arg: Int) { let local = 1; print("
+    reply = session(opened(prefix), query(:completion, prefix)).last
+    labels = reply.fetch(:result).map { _1[:label] }
+    assert_includes labels, "arg"
+    assert_includes labels, "local"
+    refute_includes labels, "x"
+  end
+
+  def test_completion_during_syntax_recovery_does_not_offer_synthetic_names
+    prefix = "fn price() { let = 3; pr"
+    replies = session(opened(prefix + " }"), query(:completion, "fn pr"), query(:completion, prefix, 3))
+    replies.last(2).each do |reply|
+      assert_equal %w[price print], reply.fetch(:result).map { _1[:label] }.sort
+    end
+  end
+
+  def test_ignores_comments_strings_and_unknown_names
+    prefix = 'fn main() { print("pr'
+    code = prefix + '"); missing } // pr'
+    replies = session(opened(code), query(:completion, prefix), query(:completion, code, 3),
+                      query(:definition, prefix + '"); miss', 4))
+    assert_equal [[], [], nil], replies.last(3).map { _1.fetch(:result) }
   end
 
   def test_utf16_positions_and_updated_diagnostics
