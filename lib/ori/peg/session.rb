@@ -21,7 +21,7 @@ module Ori
       end
 
       def parse(name)
-        match = catch(:abort) { apply(name, skip(0), [], true) }
+        match = catch(:abort) { apply(name, skip(0), [], !!@ir.skip) }
         if match
           stop = skip(match.last)
           return match if stop == @text.bytesize
@@ -41,7 +41,7 @@ module Ori
 
         rule = @ir.rules.fetch(name)
         frame = IR::Frame.new(rule.params.zip(args).to_h, skipping && !rule.token, {})
-        return rule.body.call(self, pos, frame) unless rule.memo
+        return Native.peg_run(self, rule.body, pos, frame) unless rule.memo
 
         key = [name, pos, args, skipping, @probing]
         if @memo.key?(key)
@@ -56,7 +56,7 @@ module Ori
         mark = @diagnostics.size
         loop do
           @memo[key] = [seed, errors]
-          candidate = rule.body.call(self, pos, frame)
+          candidate = Native.peg_run(self, rule.body, pos, frame)
           added = @diagnostics.slice!(mark..)
           break unless candidate && (!seed || candidate.last > seed.last)
           seed = candidate
@@ -73,7 +73,7 @@ module Ori
         frame = IR::Frame.new({}, false, {})
         probe do
           loop do
-            match = @ir.skip.call(self, pos, frame)
+            match = Native.peg_run(self, @ir.skip, pos, frame)
             break unless match && match.last > pos
             pos = match.last
           end
@@ -91,15 +91,49 @@ module Ori
         @diagnostics.slice!(mark..) if @diagnostics.size > mark
       end
 
-      def literal(value, pos)
-        stop = pos + value.bytesize
-        @text.byteslice(pos...stop) == value ? [value, stop] : expected(pos, value.inspect)
+      def reference(ref, pos, frame)
+        name, arguments = ref
+        if (arg = frame.args[name])
+          return Native.peg_run(self, arg.body, pos, IR::Frame.new(arg.args, frame.skip, {}))
+        end
+        args = arguments.map do |key, body|
+          key ? frame.args.fetch(key) { IR::Argument.new(body, {}) } : IR::Argument.new(body, frame.args)
+        end
+        apply(name, pos, args, frame.skip)
       end
 
-      def scan(regex, pos, label)
+      def lookahead(body, pos, frame, positive)
+        match = probe { Native.peg_run(self, body, pos, frame) }
+        !!match == positive ? [nil, pos] : expected(pos, positive ? "positive lookahead to match" : "negative lookahead to succeed")
+      end
+
+      def optional(match, pos)
+        match ? [Interp::Variant.new("Some", [match.first]), match.last] : [Interp::Variant.new("None", []), pos]
+      end
+
+      def recover(operand, pos, frame)
+        body, label, args = operand
+        match = Native.peg_run(self, body, pos, frame)
+        return match if match
+        sync, message, fallback = args.size == 1 ? [nil, args.first, nil] : args
+        error(pos, action(message, frame, pos, pos), recover: !!sync)
+        rule = [sync.value, []] if sync.type == :ident
+        text = action(sync, frame, pos, pos) unless rule
+        stop = pos
+        while stop < @text.bytesize
+          found = rule ? probe { reference(rule, stop, frame) } : @text.byteslice(stop, text.bytesize) == text
+          break if found
+          stop = character(nil, stop).last
+        end
+        value = action(fallback, frame, pos, stop)
+        frame.labels[label] = value if label
+        [value, stop]
+      end
+
+      def scan(regex, pos)
         @scanner.pos = pos
         value = @scanner.scan(regex)
-        value ? [value, @scanner.pos] : expected(pos, label)
+        value ? [value, @scanner.pos] : expected(pos, regex.source)
       end
 
       def character(range, pos)

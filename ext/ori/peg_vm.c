@@ -1,0 +1,133 @@
+#include <ruby.h>
+#include <stdbool.h>
+#include <string.h>
+
+/* Each byte indexes its operand at the same offset. A program returns [value, end] or nil. */
+static VALUE peg_run(VALUE native, VALUE run, VALUE program, VALUE start, VALUE outer) {
+  if (ruby_stack_check()) rb_raise(rb_eSysStackError, "PEG nesting too deep");
+  VALUE code = rb_funcall(program, rb_intern("code"), 0);
+  VALUE operands = rb_funcall(program, rb_intern("operands"), 0);
+  VALUE text = rb_funcall(run, rb_intern("text"), 0);
+  VALUE diagnostics = rb_funcall(run, rb_intern("diagnostics"), 0);
+  Check_Type(code, T_STRING);
+  Check_Type(operands, T_ARRAY);
+  Check_Type(text, T_STRING);
+  Check_Type(diagnostics, T_ARRAY);
+  long length = RSTRING_LEN(code);
+  if (!OBJ_FROZEN(code) || !OBJ_FROZEN(operands) || length != RARRAY_LEN(operands))
+    rb_raise(rb_eArgError, "invalid PEG program");
+
+  VALUE frame = outer, pos = start, value = Qnil;
+  bool skip = RTEST(rb_funcall(outer, rb_intern("skip"), 0));
+  long next = -1, mark = 0;
+  for (long pc = 0; pc < length; pc++) {
+    char op = RSTRING_PTR(code)[pc];
+    VALUE arg = rb_ary_entry(operands, pc);
+    VALUE match = Qnil;
+    switch (op) {
+    case '|':
+      if (!FIXNUM_P(arg) || FIX2LONG(arg) <= pc || FIX2LONG(arg) > length)
+        rb_raise(rb_eArgError, "invalid PEG branch");
+      next = FIX2LONG(arg);
+      if (next < length && RSTRING_PTR(code)[next] != '|')
+        rb_raise(rb_eArgError, "invalid PEG branch target");
+      frame = rb_funcall(outer, rb_intern("branch"), 0);
+      mark = RARRAY_LEN(diagnostics);
+      pos = start;
+      value = Qnil;
+      continue;
+    case 'S':
+      if (skip) pos = rb_funcall(run, rb_intern("skip"), 1, pos);
+      continue;
+    case 'L': {
+      Check_Type(arg, T_STRING);
+      long offset = NUM2LONG(pos), n = RSTRING_LEN(arg);
+      if (offset >= 0 && offset <= RSTRING_LEN(text) - n &&
+          memcmp(RSTRING_PTR(text) + offset, RSTRING_PTR(arg), n) == 0) {
+        value = arg;
+        pos = LONG2NUM(offset + n);
+        continue;
+      }
+      rb_funcall(run, rb_intern("expected"), 2, pos, rb_inspect(arg));
+      break;
+    }
+    case 'R':
+      match = rb_funcall(run, rb_intern("scan"), 2, arg, pos);
+      break;
+    case '-':
+      match = rb_funcall(run, rb_intern("character"), 2, arg, pos);
+      break;
+    case 'C':
+      match = rb_funcall(run, rb_intern("reference"), 3, arg, pos, frame);
+      break;
+    case '(':
+      match = peg_run(native, run, arg, pos, frame);
+      break;
+    case '=': {
+      VALUE labels = rb_funcall(frame, rb_intern("labels"), 0);
+      Check_Type(labels, T_HASH);
+      rb_hash_aset(labels, arg, value);
+      continue;
+    }
+    case '&': case '!':
+      match = rb_funcall(run, rb_intern("lookahead"), 4, arg, pos, frame, op == '&' ? Qtrue : Qfalse);
+      break;
+    case '?':
+      match = peg_run(native, run, arg, pos, frame);
+      match = rb_funcall(run, rb_intern("optional"), 2, match, pos);
+      break;
+    case '*': case '+': {
+      VALUE values = rb_ary_new();
+      for (;;) {
+        VALUE at = skip ? rb_funcall(run, rb_intern("skip"), 1, pos) : pos;
+        match = peg_run(native, run, arg, at, frame);
+        if (NIL_P(match)) break;
+        Check_Type(match, T_ARRAY);
+        pos = rb_ary_entry(match, 1);
+        if (NUM2LONG(pos) <= NUM2LONG(at))
+          rb_funcall(run, rb_intern("error"), 2, at, rb_utf8_str_new_cstr("repetition consumed no input"));
+        rb_ary_push(values, rb_ary_entry(match, 0));
+      }
+      if (op == '+' && RARRAY_LEN(values) == 0) break;
+      value = values;
+      continue;
+    }
+    case '^':
+      rb_funcall(frame, rb_intern("cut="), 1, Qtrue);
+      value = Qnil;
+      continue;
+    case 'U':
+      value = Qnil;
+      continue;
+    case 'E':
+      match = rb_funcall(run, rb_intern("recover"), 3, arg, pos, frame);
+      break;
+    case 'A':
+      value = rb_funcall(run, rb_intern("action"), 4, arg, frame, start, pos);
+      continue;
+    case 'T':
+      value = rb_funcall(text, rb_intern("byteslice"), 1, rb_range_new(start, pos, 1));
+      continue;
+    case '.':
+      return rb_ary_new_from_args(2, value, pos);
+    default:
+      rb_raise(rb_eArgError, "invalid PEG opcode at %ld", pc);
+    }
+    if (!NIL_P(match)) {
+      Check_Type(match, T_ARRAY);
+      value = rb_ary_entry(match, 0);
+      pos = rb_ary_entry(match, 1);
+      continue;
+    }
+    if (next < 0) return Qnil;
+    if (RTEST(rb_funcall(frame, rb_intern("cut"), 0))) rb_throw("abort", Qnil);
+    if (RARRAY_LEN(diagnostics) > mark) rb_ary_resize(diagnostics, mark);
+    if (next == length) return Qnil;
+    pc = next - 1;
+  }
+  rb_raise(rb_eArgError, "unterminated PEG program");
+}
+
+void ori_init_peg_vm(VALUE native) {
+  rb_define_module_function(native, "peg_run", peg_run, 4);
+}
