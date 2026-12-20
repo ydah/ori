@@ -352,7 +352,7 @@ pattern_primary
 literal_pat
     : INT | FLOAT | STRING
     | CHAR                              { $$ = $1; }
-    | MINUS INT                           { $$ = $2; $$->ival = -$$->ival; $$->loc = @$; }
+    | MINUS INT                           { $$ = $2; $$->negative = 1; $$->loc = @$; }
     | KW_TRUE                           { $$ = N0(BOOL, @$); $$->ival = 1; }
     | KW_FALSE                          { $$ = N0(BOOL, @$); $$->ival = 0; }
     ;
@@ -382,7 +382,8 @@ grammar_item
     ;
 rule_head
     : many(attribute) pub_opt rule_kind LIDENT opt(rule_params) opt(rule_type)
-        { $$ = ori_node_op(p, ORI_RULE_DECL, $3, @$, 5, $1, $2, $4, $5, $6); }
+        { @$.start = $1->n ? $1->kids[0]->loc.start : $2 ? @2.start : @3.start;
+          $$ = ori_node_op(p, ORI_RULE_DECL, $3, @$, 5, $1, $2, $4, $5, $6); }
     ;
 pub_opt
     : %empty                            { $$ = NULL; }

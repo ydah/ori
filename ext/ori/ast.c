@@ -150,7 +150,7 @@ void ori_dump(ori_node *n, int indent, void *file) {
   const char *op = ori_op_name(n->op);
   if (op) fprintf(f, " op=%s", op);
   if (n->str) fprintf(f, " \"%.*s\"", n->len, n->str);
-  if (n->kind == ORI_INT || n->kind == ORI_BOOL) fprintf(f, " %lld", n->ival);
+  if (n->kind == ORI_INT || n->kind == ORI_BOOL) fprintf(f, " %s%llu", n->negative ? "-" : "", n->ival);
   if (n->kind == ORI_FLOAT) fprintf(f, " %g", n->fval);
   fprintf(f, " @%d..%d", n->loc.start, n->loc.end);
   if (n->n == 0) { fputs(")\n", f); return; }

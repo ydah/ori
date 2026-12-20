@@ -18,11 +18,14 @@ static VALUE convert(ori_node *n) {
 
   VALUE value = Qnil;
   switch (n->kind) {
-  case ORI_INT:   value = LL2NUM(n->ival); break;
+  case ORI_INT:
+    value = ULL2NUM(n->ival);
+    if (n->negative) value = rb_funcall(value, rb_intern("-@"), 0);
+    break;
   case ORI_BOOL:  value = n->ival ? Qtrue : Qfalse; break;
   case ORI_FLOAT: value = DBL2NUM(n->fval); break;
   default:
-    if (n->str) value = rb_utf8_str_new(n->str, n->len);
+    if (n->str) value = rb_obj_freeze(rb_utf8_str_new(n->str, n->len));
   }
 
   VALUE op = Qnil;
@@ -30,7 +33,7 @@ static VALUE convert(ori_node *n) {
   else if (ori_op_name(n->op)) op = ID2SYM(rb_intern(ori_op_name(n->op)));
 
   VALUE loc = rb_range_new(INT2NUM(n->loc.start), INT2NUM(n->loc.end), 1);
-  VALUE args[5] = { kind_syms[n->kind], op, value, kids, loc };
+  VALUE args[5] = { kind_syms[n->kind], op, value, rb_obj_freeze(kids), loc };
   /* Data.new converts positional arguments to the keyword arguments required by Data#initialize. */
   return rb_funcallv(cNode, id_new, 5, args);
 }

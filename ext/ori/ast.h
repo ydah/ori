@@ -23,7 +23,8 @@ typedef struct ori_node {
   ori_loc loc;
   const char *str;        /* Identifier or decoded string literal stored in the arena */
   int len;
-  long long ival;
+  unsigned long long ival;
+  int negative;
   double fval;
   int n, cap;
   struct ori_node **kids;

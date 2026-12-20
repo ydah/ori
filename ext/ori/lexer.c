@@ -5,6 +5,7 @@
  * The lexer uses only previously returned tokens and the delimiter stack for context.
  */
 #include <ctype.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include "ast.h"
@@ -115,7 +116,7 @@ static int read_escape(ori_parser *p, char *buf) {
   int at = lx->pos;
   lx->pos++; /* '\\' */
   int c = CUR(lx);
-  lx->pos++;
+  if (lx->pos < lx->len && c != '\n') lx->pos++;
   switch (c) {
   case 'n': buf[0] = '\n'; return 1;
   case 't': buf[0] = '\t'; return 1;
@@ -126,8 +127,16 @@ static int read_escape(ori_parser *p, char *buf) {
     if (CUR(lx) == '{') {
       lx->pos++;
       unsigned long cp = 0;
-      while (isxdigit(CUR(lx))) { cp = cp * 16 + (unsigned long)(isdigit(CUR(lx)) ? CUR(lx) - '0' : (tolower(CUR(lx)) - 'a' + 10)); lx->pos++; }
-      if (CUR(lx) == '}') { lx->pos++; return put_utf8(buf, cp); }
+      int start = lx->pos;
+      while (isxdigit(CUR(lx))) {
+        int d = CUR(lx);
+        if (cp <= 0x10ffff) cp = cp * 16 + (isdigit(d) ? d - '0' : tolower(d) - 'a' + 10);
+        lx->pos++;
+      }
+      if (lx->pos > start && CUR(lx) == '}') {
+        lx->pos++;
+        if (cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)) return put_utf8(buf, cp);
+      }
     }
     /* fallthrough */
   default:
@@ -185,35 +194,49 @@ static int scan_string_body(ori_parser *p, YYSTYPE *lval, int start, int first) 
 
 static int scan_number(ori_parser *p, YYSTYPE *lval, int start) {
   ori_lexer *lx = &p->lex;
-  char digits[128];
-  int n = 0, is_float = 0, base = 10;
+  int base = 10, is_float = 0, exponent = 0;
   if (CUR(lx) == '0' && (PEEK(lx, 1) == 'x' || PEEK(lx, 1) == 'b')) {
     base = PEEK(lx, 1) == 'x' ? 16 : 2;
     lx->pos += 2;
   }
+  int begin = lx->pos;
   for (;;) {
     int c = CUR(lx);
-    if (c == '_') { lx->pos++; continue; }
-    if (base == 16 ? isxdigit(c) : isdigit(c)) { if (n < 126) digits[n++] = (char)c; lx->pos++; continue; }
-    /* Treat a dot as a decimal point only before a digit so "1..10" keeps its range operator. */
-    if (base == 10 && c == '.' && isdigit(PEEK(lx, 1)) && !is_float) { is_float = 1; digits[n++] = '.'; lx->pos++; continue; }
-    if (base == 10 && (c == 'e' || c == 'E') && (isdigit(PEEK(lx, 1)) || ((PEEK(lx, 1) == '-' || PEEK(lx, 1) == '+') && isdigit(PEEK(lx, 2))))) {
-      is_float = 1; digits[n++] = (char)c; lx->pos++;
-      if (CUR(lx) == '-' || CUR(lx) == '+') { digits[n++] = (char)CUR(lx); lx->pos++; }
+    if (c == '_' || (base == 16 ? isxdigit(c) : isdigit(c))) { lx->pos++; continue; }
+    if (base != 10) break;
+    if (c == '.' && !is_float && isdigit(PEEK(lx, 1))) {
+      is_float = 1;
+      lx->pos++;
+      continue;
+    }
+    if (!exponent && (c == 'e' || c == 'E')) {
+      is_float = exponent = 1;
+      lx->pos++;
+      if (CUR(lx) == '-' || CUR(lx) == '+') lx->pos++;
       continue;
     }
     break;
   }
+  char *digits = scratch(lx, lx->pos - begin + 1);
+  int n = 0;
+  for (int i = begin; i < lx->pos; i++)
+    if (lx->src[i] != '_') digits[n++] = lx->src[i];
   digits[n] = '\0';
   ori_loc loc = {start, lx->pos};
+  char *end;
+  ori_node *node = ori_node_new(p, is_float ? ORI_FLOAT : ORI_INT, loc, 0);
   if (is_float) {
-    lval->node = ori_node_new(p, ORI_FLOAT, loc, 0);
-    lval->node->fval = strtod(digits, NULL);
-    return FLOAT;
+    node->fval = strtod(digits, &end);
+  } else {
+    /* Allow 2^63 here because the parser handles the minus sign in the minimum Int. */
+    errno = 0;
+    node->ival = strtoull(digits, &end, base);
+    if (errno == ERANGE || node->ival > (UINT64_C(1) << 63))
+      ori_diag_add(p, loc, "E0006", "integer literal out of range for Int");
   }
-  lval->node = ori_node_new(p, ORI_INT, loc, 0);
-  lval->node->ival = strtoll(digits, NULL, base);
-  return INT;
+  if (!n || *end) ori_diag_add(p, loc, "E0006", "invalid numeric literal");
+  lval->node = node;
+  return is_float ? FLOAT : INT;
 }
 
 /* Skip whitespace and comments. Return 1 if we crossed a newline. */
@@ -259,7 +282,7 @@ static int scan(ori_parser *p, YYSTYPE *lval, YYLTYPE *lloc) {
   if (c == 'r' && PEEK(lx, 1) == 'e' && PEEK(lx, 2) == '"') {
     lx->pos += 3;
     int body = lx->pos;
-    while (lx->pos < lx->len && CUR(lx) != '"') { if (CUR(lx) == '\\') lx->pos++; lx->pos++; }
+    while (lx->pos < lx->len && CUR(lx) != '"') { if (CUR(lx) == '\\' && lx->pos + 1 < lx->len) lx->pos++; lx->pos++; }
     int body_end = lx->pos < lx->len ? lx->pos : lx->len;
     if (lx->pos < lx->len) lx->pos++;
     else ori_diag_add(p, (ori_loc){start, lx->pos}, "E0002", "unterminated regular expression literal");
@@ -297,7 +320,10 @@ static int scan(ori_parser *p, YYSTYPE *lval, YYLTYPE *lloc) {
     lx->pos++;
     char buf[8];
     int n;
-    if (CUR(lx) == '\\') n = read_escape(p, buf);
+    if (CUR(lx) == '\'' || CUR(lx) == '\n' || lx->pos == lx->len) {
+      n = 0;
+      ori_diag_add(p, (ori_loc){start, lx->pos}, "E0005", "a character literal must contain exactly one character");
+    } else if (CUR(lx) == '\\') n = read_escape(p, buf);
     else {
       /* One UTF-8 character */
       int len = 1, b = CUR(lx);
