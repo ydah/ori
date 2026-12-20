@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # ruby tools/bench.rb BEFORE AFTER  (build both versions first)
-# ruby -IBEFORE/lib tools/bench.rb --warm sum  (run sum or json separately)
+# ruby -IBEFORE/lib tools/bench.rb --warm sum  (run sum, mixed, or json separately)
 require "open3"
 require "stringio"
 require "tmpdir"
@@ -14,12 +14,23 @@ SUM = <<~ORI
     print(total)
   }
 ORI
+MIXED = <<~ORI
+  fn main() {
+    var value = 0
+    for i in 1..=20000 {
+      value = (value * 31 + i) % 1000000007
+      if value > 500000003 { value -= 500000003 }
+    }
+    print(value)
+  }
+ORI
 
 grammar = File.read(File.expand_path("../test/fixtures/ok/json.ori", __dir__)).partition(/^fn main/).first
 input = "[" + Array.new(100, '{"a":[1,2,null]}').join(",") + "]"
 item = 'Object([("a", Array([Number(1.0), Number(2.0), Null]))])'
 WORKLOADS = {
   "sum" => [SUM, "1250025000\n"],
+  "mixed" => [MIXED, "213821403\n"],
   "json" => [grammar + "fn main() { print(JsonGrammar.document.parse(#{input.dump}).unwrap()) }\n",
              "Array([#{Array.new(100, item).join(', ')}])\n"]
 }.freeze
@@ -60,7 +71,7 @@ end
 
 abort "usage: ruby tools/bench.rb BEFORE AFTER" unless ARGV.size == 2
 puts "#{RUBY_DESCRIPTION}\nbefore=#{ARGV[0]} after=#{ARGV[1]}"
-puts "sum: 50,000 iterations; json: 100 objects; #{SAMPLES} samples each (ms/run)"
+puts "sum: 50,000 iterations; mixed: 20,000 iterations; json: 100 objects; #{SAMPLES} samples each (ms/run)"
 Dir.mktmpdir("bench-", File.expand_path("..", __dir__)) do |tmp|
   WORKLOADS.each do |name, (source, expected)|
     path = File.join(tmp, "#{name}.ori")
