@@ -60,6 +60,8 @@ module Ori
       end
     end
 
+    attr_writer :source
+
     def initialize(out: $stdout, source: nil, &snapshot)
       @out, @source, @snapshot = out, source, snapshot
       @globals = {}
