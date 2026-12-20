@@ -36,6 +36,15 @@ module Ori
 
       def check(ast)
         decls = ast.children.map { _1.type == :pub ? _1[0] : _1 }
+        dependencies, entry = decls.partition { _1.loc.is_a?(Source::Location) }
+        check_declarations(dependencies) unless dependencies.empty?
+        check_declarations(entry)
+        @diagnostics
+      end
+
+      private
+
+      def check_declarations(decls)
         decls.reject! do |d|
           next false unless %i[type_decl enum_decl struct_decl].include?(d.type)
           name = d[0].value
@@ -61,10 +70,7 @@ module Ori
           when :test_decl then function(:test) { infer(d[1]) }
           end
         end
-        @diagnostics
       end
-
-      private
 
       def items(node) = node&.children || []
 

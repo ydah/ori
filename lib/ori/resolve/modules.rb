@@ -8,6 +8,12 @@ module Ori
     end
 
     class Modules
+      STANDARD = {
+        "std/list" => %w[len is_empty map filter fold get join],
+        "std/map" => %w[get insert remove keys values len],
+        "std/string" => %w[len slice split join chars starts_with to_int to_int_checked to_float]
+      }.freeze
+
       def initialize(result)
         @root = result
         @loaded = {}
@@ -25,12 +31,11 @@ module Ori
         @loaded[path] = nil
         names = {}
         exports = {}
-        aliases = {}
         body = []
         result.ast.children.each do |node|
           decl = node.type == :pub ? node[0] : node
           if decl.type == :import
-            import(decl, result.source, aliases, names)
+            import(decl, result.source, names)
             next
           end
           next if prefix && decl.type == :test_decl
@@ -44,8 +49,8 @@ module Ori
             exports[name] = qualified if node.type == :pub
           end
         end
-        if prefix || !aliases.empty? || names.any? { |key, value| key != value }
-          scope = Qualify.new(aliases, result.source, @errors, !prefix.nil?)
+        if prefix || names.any? { |key, value| key != value }
+          scope = Qualify.new(result.source, @errors, !prefix.nil?)
           body = body.map { scope.rewrite(_1, names) }
         end
         @declarations.concat(body)
@@ -62,11 +67,12 @@ module Ori
         end
       end
 
-      def import(decl, source, aliases, names)
+      def import(decl, source, names)
         name = decl[0].children.map(&:value).join("/")
         alias_name = decl[2]&.value || decl[0].children.last.value
-        std = %w[std/list std/map std/string].include?(name)
-        unless std
+        if (methods = STANDARD[name])
+          exports = methods.to_h { [_1, :standard] }
+        else
           path = File.expand_path("#{name}.ori", File.dirname(source.path))
           unless @loaded.key?(path)
             result = Parser.parse(File.read(path, encoding: "UTF-8"), path: path)
@@ -81,16 +87,16 @@ module Ori
           end
         end
         if !decl[1] || decl[2]
-          if aliases.key?(alias_name)
+          if names.key?(alias_name)
             @errors << Diagnostic.new("E0202", "`#{alias_name}` is already defined", decl.loc, source)
           end
-          aliases[alias_name] = std ? :std : exports
+          names[alias_name] = exports
         end
         decl[1]&.children&.each do |item|
           key = item.value
           if names.key?(key)
             @errors << Diagnostic.new("E0202", "`#{key}` is already defined", item.loc, source)
-          elsif std || !exports.key?(key)
+          elsif !exports.key?(key)
             @errors << Diagnostic.new("E0201", "`#{name}` does not export `#{key}`", item.loc, source)
           else
             names[key] = exports[key]

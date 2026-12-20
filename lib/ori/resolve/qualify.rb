@@ -4,8 +4,7 @@ module Ori
   module Resolve
     # Qualify names within each module so type checking and execution refer to the same declarations.
     class Qualify
-      def initialize(aliases, source, errors, imported)
-        @aliases = aliases
+      def initialize(source, errors, imported)
         @source = source
         @errors = errors
         @imported = imported
@@ -19,13 +18,23 @@ module Ori
         end
       end
 
+      def standard_method(callee, names)
+        return callee if callee.type == :ident && names[callee.value] == :standard
+        return unless callee.type == :member && callee[0].type == :ident
+        exports = names[callee[0].value]
+        callee[1] if exports.is_a?(Hash) && exports[callee[1].value] == :standard
+      end
+
       def rewrite(node, names)
         return unless node
         node = node.with(loc: Source::Location.new(@source, node.loc)) if @imported
         a, b, c, d, e = node.children
         children = case node.type
         when :ident, :const
-          return names[node.value] ? node.with(value: names[node.value]) : node
+          target = names[node.value]
+          return node.with(value: target) if target.is_a?(String)
+          @errors << Diagnostic.new("E0201", "cannot use `#{node.value}` as a value", node.loc, @source) if target
+          return node
         when :fn_decl, :lambda
           params, ret, body = node.type == :fn_decl ? [c, d, e] : [a, b, c]
           scope = names.except(*params.children.map { _1[0].value })
@@ -48,10 +57,10 @@ module Ori
           [rewrite(a, scope), rewrite(b, node.type == :for ? names : scope), rewrite(c, scope)]
         when :member, :type_name, :ctor_path
           base, field = node.type == :type_name ? [b, a] : [a, b]
-          exports = @aliases[base.value] if base&.type == :ident
+          exports = names[base.value] if base&.type == :ident
           if exports.is_a?(Hash)
             target = exports[field.value]
-            unless target
+            unless target.is_a?(String)
               @errors << Diagnostic.new("E0201", "`#{base.value}` does not export `#{field.value}`", node.loc, @source)
             end
             field = field.with(value: target || field.value, loc: node.loc)
@@ -63,9 +72,11 @@ module Ori
             node.children.map { rewrite(_1, names) }
           end
         when :call
-          if a.type == :member && @aliases[a[0].value] == :std && b[0]
-            [a.with(children: [rewrite(b[0], names), a[1]]),
-             b.with(children: b.children.drop(1).map { rewrite(_1, names) })]
+          method = standard_method(a, names)
+          if method && b[0]
+            receiver = rewrite(b[0], names)
+            member = AST::Node.new(:member, nil, nil, [receiver, method], a.loc)
+            [member, b.with(children: b.children.drop(1).map { rewrite(_1, names) })]
           else
             [rewrite(a, names), rewrite(b, names)]
           end

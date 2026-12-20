@@ -38,6 +38,28 @@ class TestModules < Minitest::Test
     assert_equal ["E0201"], result.diagnostics.map(&:code)
   end
 
+  def test_import_cannot_use_names_from_the_importer
+    result = resolve("import x; fn other() -> Int { 1 }", "x" => "pub fn f() -> Int { other() }")
+    diagnostics = Ori::Types::Checker.new(result.source).check(result.ast)
+    assert_equal ["E0201"], diagnostics.map(&:code)
+  end
+
+  def test_lexical_bindings_shadow_module_aliases
+    result = resolve("import x as m; fn main() { let m = [1]; print(m.get(0)) }", "x" => "pub fn get() -> Int { 2 }")
+    assert_empty Ori::Types::Checker.new(result.source).check(result.ast)
+    out = StringIO.new
+    Ori::Interp.new(out: out).run(result.ast)
+    assert_equal "Some(1)\n", out.string
+  end
+
+  def test_selected_standard_functions
+    result = resolve("import std/map.{get}; fn main() { print(get([1: 2], 1)) }", {})
+    assert result.success?, result.diagnostics.map(&:render).join
+    out = StringIO.new
+    Ori::Interp.new(out: out).run(result.ast)
+    assert_equal "Some(2)\n", out.string
+  end
+
   def test_cycles_and_missing_modules
     refute resolve("import x", "x" => "import y", "y" => "import x").success?
     refute resolve("import x", {}).success?
