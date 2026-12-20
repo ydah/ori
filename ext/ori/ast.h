@@ -43,7 +43,7 @@ typedef struct ori_arena_block {
 } ori_arena_block;
 
 /* The innermost delimiter determines whether a newline ends a statement. */
-enum { B_PAREN = 1, B_BRACKET, B_BRACE, B_GRAMMAR, B_INTERP };
+enum { B_PAREN = 1, B_BRACKET, B_BRACE, B_GRAMMAR, B_INTERP, B_QINTERP };
 
 typedef struct ori_lexer {
   const char *src;

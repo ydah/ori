@@ -20,7 +20,7 @@ parser: $(SRC_DIR)/parser.c
 
 check: $(BUILD)/ori_parse grammar
 	cp test/fixtures/sentences.txt $(BUILD)/sentences.txt
-	set -e; for file in test/fixtures/ok/*.ori test/fixtures/ok/*/*.ori test/fixtures/newlines.ori; do \
+	set -e; for file in test/fixtures/ok/*.ori test/fixtures/ok/*/*.ori test/fixtures/v1/*.ori test/fixtures/newlines.ori; do \
 	  printf '+ '; $(BUILD)/ori_parse --sentence "$$file"; \
 	done >> $(BUILD)/sentences.txt
 	$(LRAMA) interpret --assert --no-eof --show-cst --format=json $(SRC_DIR)/parser.y \

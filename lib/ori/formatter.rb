@@ -46,6 +46,7 @@ module Ori
       when :peg_star, :peg_plus then @ends[node.loc.end] = :suffix
       when :peg_ref then @ends[node.loc.end] = :ref
       when :import then @imports[node.loc.begin] = node.loc.end
+      when :quote_rule then @starts[node[1].loc.begin] = :quote
       end
       node.children.each { classify(_1) if _1 }
     end
@@ -77,7 +78,7 @@ module Ori
 
     def space?(word, loc)
       return false unless @prev
-      return false if @tight || @ends[loc.end] == :suffix
+      return false if @tight || @ends[loc.end] == :suffix || @starts[loc.begin] == :quote
       return false if [")", "]", ",", ";", ".", "?", ":"].include?(word)
       return false if ["(", "[", ".", "..", "..=", "!", "&"].include?(@prev)
       return false if @prev.end_with?('${') || (word.start_with?("}") && word != "}")

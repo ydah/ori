@@ -1,0 +1,12 @@
+// else がどの if に付くか決まらない文法
+pub grammar Stmt {
+  skip = re"[ \t\r\n]+"
+
+  pub rule stmt =
+    | "if" c:cond "then" s:stmt
+    | "if" c:cond "then" s:stmt "else" t:stmt
+    | "print" x:ident
+
+  rule cond = ident
+  token ident: String = s:re"[a-z]+" => s
+}

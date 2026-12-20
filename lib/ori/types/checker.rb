@@ -35,7 +35,7 @@ module Ori
       end
 
       def check(ast)
-        decls = ast.children.map { _1.type == :pub ? _1[0] : _1 }
+        decls = ast.children.map(&:decl)
         dependencies, entry = decls.partition { _1.loc.is_a?(Source::Location) }
         check_declarations(dependencies) unless dependencies.empty?
         check_declarations(entry)
@@ -116,6 +116,7 @@ module Ori
       def parameters(d)
         vars = {}
         items(d[1]).each do |id|
+          id = id[0] if id.type == :type_param
           duplicate(id) if vars.key?(id.value)
           vars[id.value] = Variable.new(id.value)
         end

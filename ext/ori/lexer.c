@@ -24,6 +24,7 @@ static int can_end_stmt(int tok) {
   switch (tok) {
   case LIDENT: case UIDENT: case AT_IDENT: case INT: case FLOAT: case STRING:
   case CHAR: case REGEX: case STR_TAIL: case UNDERSCORE:
+  case QUOTE: case QUOTE_TAIL: case HASH_LABEL:
   case KW_TRUE: case KW_FALSE: case KW_RETURN: case KW_BREAK: case KW_CONTINUE:
   case RPAREN: case RBRACKET: case RBRACE: case QUESTION:
     return 1;
@@ -89,10 +90,18 @@ static int keyword_or_ident(ori_parser *p, int start, int end) {
   if (n == 7 && memcmp(s, "grammar", 7) == 0 && isupper(next)) return KW_GRAMMAR;
   if (n == 4 && memcmp(s, "type", 4) == 0 && isupper(next)) return KW_TYPE;
   if (n == 4 && memcmp(s, "test", 4) == 0 && next == '"') return KW_TEST;
+  if (n == 4 && memcmp(s, "prop", 4) == 0 && next == '"') return KW_PROP;
+  if (n == 5 && memcmp(s, "trait", 5) == 0 && isupper(next)) return KW_TRAIT;
+  if (n == 4 && memcmp(s, "impl", 4) == 0 && isupper(next)) return KW_IMPL;
+  if (n == 4 && memcmp(s, "attr", 4) == 0 && isupper(next)) return KW_ATTR;
+  if (n == 7 && memcmp(s, "rewrite", 7) == 0 && isupper(next)) return KW_REWRITE;
+  if (n == 7 && memcmp(s, "extends", 7) == 0 && lx->last == UIDENT && lx->last2 == KW_GRAMMAR) return KW_EXTENDS;
   if (top(lx) == B_GRAMMAR) {
     if (n == 4 && memcmp(s, "rule", 4) == 0) return KW_RULE;
     if (n == 5 && memcmp(s, "token", 5) == 0) return KW_TOKEN;
     if (n == 4 && memcmp(s, "skip", 4) == 0) return KW_SKIP;
+    if (n == 10 && memcmp(s, "precedence", 10) == 0) return KW_PRECEDENCE;
+    if (n == 8 && memcmp(s, "override", 8) == 0) return KW_OVERRIDE;
   }
   if (n == 1 && s[0] == '_') return UNDERSCORE;
   return isupper((unsigned char)s[0]) ? UIDENT : LIDENT;
@@ -190,6 +199,40 @@ static int scan_string_body(ori_parser *p, ORI_YYSTYPE *lval, int start, int fir
   }
   lval->node = ori_leaf_str(p, ORI_STRING, (ori_loc){start, lx->pos}, buf, n);
   return first ? STRING : STR_TAIL;
+}
+
+/*
+ * Read a quasi-quote body. Unlike strings, quotes may span lines and only \` \$ \\ are escapes.
+ * At "${", push B_QINTERP so the matching "}" resumes the quote.
+ */
+static int scan_quote_body(ori_parser *p, ORI_YYSTYPE *lval, int start, int first) {
+  ori_lexer *lx = &p->lex;
+  int n = 0;
+  char *buf = scratch(lx, 64);
+  for (;;) {
+    buf = scratch(lx, n + 8);
+    int c = CUR(lx);
+    if (lx->pos >= lx->len) {
+      ori_diag_add(p, (ori_loc){start, lx->pos}, "E0008", "unterminated quasi-quote");
+      break;
+    }
+    if (c == '`') { lx->pos++; break; }
+    if (c == '\\' && (PEEK(lx, 1) == '`' || PEEK(lx, 1) == '$' || PEEK(lx, 1) == '\\')) {
+      buf[n++] = (char)PEEK(lx, 1);
+      lx->pos += 2;
+      continue;
+    }
+    if (c == '$' && PEEK(lx, 1) == '{') {
+      lx->pos += 2;
+      push(p, B_QINTERP, (ori_loc){lx->pos - 2, lx->pos});
+      lval->node = ori_leaf_str(p, ORI_STRING, (ori_loc){start, lx->pos}, buf, n);
+      return first ? QUOTE_HEAD : QUOTE_MID;
+    }
+    buf[n++] = (char)c;
+    lx->pos++;
+  }
+  lval->node = ori_leaf_str(p, ORI_STRING, (ori_loc){start, lx->pos}, buf, n);
+  return first ? QUOTE : QUOTE_TAIL;
 }
 
 static int scan_number(ori_parser *p, ORI_YYSTYPE *lval, int start) {
@@ -316,6 +359,22 @@ static int scan(ori_parser *p, ORI_YYSTYPE *lval, ORI_YYLTYPE *lloc) {
     return t;
   }
 
+  if (c == '`') {
+    lx->pos++;
+    int t = scan_quote_body(p, lval, start, 1);
+    lloc->end = lx->pos;
+    return t;
+  }
+
+  /* Alternative labels such as #Add */
+  if (c == '#' && isupper(PEEK(lx, 1))) {
+    lx->pos++;
+    while (is_ident_char(CUR(lx))) lx->pos++;
+    lloc->end = lx->pos;
+    lval->node = ori_leaf_str(p, ORI_CONST, *lloc, lx->src + start + 1, lx->pos - start - 1);
+    return HASH_LABEL;
+  }
+
   if (c == '\'') {
     lx->pos++;
     char buf[8];
@@ -341,13 +400,21 @@ static int scan(ori_parser *p, ORI_YYSTYPE *lval, ORI_YYLTYPE *lloc) {
   case '(': push(p, B_PAREN, (ori_loc){start, start + 1});   RET(LPAREN, 1);
   case '[': push(p, B_BRACKET, (ori_loc){start, start + 1}); RET(LBRACKET, 1);
   case '{': {
-    int kind = (lx->last == UIDENT && lx->last2 == KW_GRAMMAR) ? B_GRAMMAR : B_BRACE;
+    int kind = (lx->last == UIDENT && (lx->last2 == KW_GRAMMAR || lx->last2 == KW_EXTENDS)) ? B_GRAMMAR : B_BRACE;
     push(p, kind, (ori_loc){start, start + 1});
     RET(LBRACE, 1);
   }
   case ')': pop(lx); RET(RPAREN, 1);
   case ']': pop(lx); RET(RBRACKET, 1);
   case '}':
+    if (top(lx) == B_QINTERP) {
+      /* Resume reading the quasi-quote after "${...}". */
+      pop(lx);
+      lx->pos++;
+      int t = scan_quote_body(p, lval, start, 0);
+      lloc->end = lx->pos;
+      return t;
+    }
     if (top(lx) == B_INTERP) {
       /* Resume reading the string after "${...}". */
       pop(lx);

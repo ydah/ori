@@ -1,0 +1,15 @@
+// 属性文法：ノードごとに遅延評価され、結果はキャッシュされる
+attr Expr.ty: Type = match self {
+  Num(_) => Type.Int
+  Add(a, b) => unify(a.ty, b.ty)
+  Var(name) => self.scope.lookup(name)
+}
+
+attr Node.scope: Scope = match self.parent {
+  Some(p) => p.scope
+  None => Scope.root()
+}
+
+prop "表示して読み直すと元に戻る" for e in gen.expr(depth: 4) {
+  assert(Calc2.expr.parse(e.print())? == e)
+}

@@ -1,0 +1,16 @@
+// PEG として読んだときに問題になる書き方をわざと並べた文法
+pub grammar Lints {
+  skip = re"[ \t\r\n]+"
+
+  pub rule assign = name "=" value | name op value
+  rule op = "=" | "==" | "!=" | "!=="
+  rule value = (sign? digits?)* | name
+  rule sign = '+' | '-'
+  rule a = b "x"
+  rule b = a "y" | "z"
+  rule unused = "never"
+  rule name = ident | keyword
+
+  token digits: String = d:re"[0-9]+" => d
+  token ident: String = s:re"[a-z]+" => s
+}

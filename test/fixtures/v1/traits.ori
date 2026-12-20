@@ -1,0 +1,26 @@
+trait Show {
+  fn show(self) -> String
+}
+
+trait Pretty {
+  fn pretty(self, width: Int) -> String
+  fn pretty_default(self) -> String {
+    self.pretty(80)
+  }
+}
+
+@derive(Eq, Hash, Show)
+pub enum Token {
+  Ident(String)
+  Number(Int)
+}
+
+impl Show for Span {
+  fn show(self) -> String {
+    "${self.start}..${self.end}"
+  }
+}
+
+fn show_all[T: Show + Eq](xs: List[T]) -> String {
+  xs.map(fn(x) => x.show()).join(", ")
+}

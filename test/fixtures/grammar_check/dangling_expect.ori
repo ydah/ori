@@ -1,0 +1,15 @@
+// else を内側の if に付ける版。長い選択肢を先に書き、意図した衝突を @expect で示す
+pub grammar Stmt2 {
+  skip = re"[ \t\r\n]+"
+
+  // else は内側の if に付ける。CFG としての衝突は 1 件で、意図したもの
+  @expect(shift_reduce: 1)
+  pub rule stmt =
+    | "if" c:cond "then" s:stmt "else" t:stmt #IfElse
+    | "if" c:cond "then" s:stmt #If
+    | "print" x:ident #Print
+
+  rule cond = ident
+  @word token ident: String = s:re"[a-z]+" => s
+}
+

@@ -13,7 +13,7 @@ module Ori
       interp = Interp.new(source: @source) { |value, site| snapshot(value, site) }.load(ast)
       total = failed = 0
       ast.children.each do |node|
-        test = node.type == :pub ? node[0] : node
+        test = node.decl
         next unless test.type == :test_decl
         total += 1
         @test_number = total

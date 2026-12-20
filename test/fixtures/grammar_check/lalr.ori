@@ -1,0 +1,6 @@
+// LALR(1) では衝突するが LR(1) では衝突しない文法
+pub grammar Lalr {
+  pub rule s = "a" x "d" | "b" y "d" | "a" y "e" | "b" x "e"
+  rule x = "c"
+  rule y = "c"
+}

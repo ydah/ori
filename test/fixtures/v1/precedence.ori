@@ -1,0 +1,18 @@
+// 優先順位ブロックと、選択肢のラベルから構文木の型を作る文法
+@ast
+pub grammar Calc2 {
+  skip = re"[ \t\r\n]+"
+
+  pub rule expr = precedence atom {
+    left "+" => Add, "-" => Sub
+    left "*" => Mul, "/" => Div
+    right "^" => Pow
+    prefix "-" => Neg
+  }
+
+  rule atom =
+    | n:number #Num
+    | "(" e:expr ")" => e
+
+  token number: Int = digits:re"[0-9]+" => digits.to_int()
+}

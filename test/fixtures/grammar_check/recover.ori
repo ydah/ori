@@ -1,0 +1,14 @@
+// else recover の同期点に使う規則は、使われている規則として数える
+pub grammar Numbers {
+  skip = re"[ \t\r\n]+"
+
+  // 閉じ括弧がなければ診断を記録し、次の ']' まで読み飛ばして解析を続ける
+  pub rule list: List[Int] =
+    "[" ^ items:sep_by[number, ","] "]" else recover(sync_list, "']' が必要です", "]") => items
+
+  rule sep_by[item, sep] = first:item rest:(sep x:item => x)* => [first] + rest
+    | () => []
+
+  rule sync_list = (!"]" any)* "]"
+  token number: Int = d:re"[0-9]+" => d.to_int()
+}

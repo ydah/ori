@@ -1,0 +1,11 @@
+// 優先順位を書いていない式の文法。PEG では選択肢の順で決まってしまう
+pub grammar Amb {
+  skip = re"[ \t\r\n]+"
+
+  pub rule e =
+    | e "+" e
+    | e "*" e
+    | n:number
+
+  token number: Int = d:re"[0-9]+" => d.to_int()
+}

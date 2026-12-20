@@ -34,7 +34,7 @@ module Ori
         exports = {}
         body = []
         result.ast.children.each do |node|
-          decl = node.type == :pub ? node[0] : node
+          decl = node.decl
           if decl.type == :import
             import(decl, result.source, names)
             next
@@ -47,7 +47,7 @@ module Ori
               @errors << Diagnostic.new("E0202", "`#{name}` is already defined", decl.loc, result.source)
             end
             names[name] = qualified
-            exports[name] = qualified if node.type == :pub
+            exports[name] = qualified if node.public?
           end
         end
         if prefix || names.any? { |key, value| key != value }

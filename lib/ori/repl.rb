@@ -65,7 +65,7 @@ module Ori
 
     def qualified(rule)
       matches = @result.ast.children.filter_map do |node|
-        decl = node.type == :pub ? node[0] : node
+        decl = node.decl
         next unless decl.type == :grammar_decl
         decl[0].value if decl[1].children.any? { _1.type == :rule_decl && _1[1] && _1[2].value == rule }
       end

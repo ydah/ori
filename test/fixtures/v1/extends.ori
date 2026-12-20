@@ -1,0 +1,12 @@
+import json.{JsonGrammar, Json, Number}
+
+// JSON にコメントと NaN を足した方言。親の文法を引き継いで、変える規則だけを書く
+pub grammar Json5 extends JsonGrammar {
+  skip = (' ' | '\t' | '\r' | '\n' | comment)*
+
+  token comment = "//" (!'\n' any)*
+
+  override rule value: Json =
+    | "NaN" => Number(Float.nan())
+    | super
+}

@@ -76,7 +76,7 @@ module Ori
     end
 
     def load(ast)
-      decls = ast.children.map { _1.type == :pub ? _1[0] : _1 }
+      decls = ast.children.map(&:decl)
       lets, others = decls.partition { _1.type == :let }
       others.each { declare(_1) }
       lets.each { |n| @globals.merge!(bind(n[0], evaluate(n[2]))) }

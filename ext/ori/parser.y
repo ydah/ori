@@ -91,6 +91,11 @@ void ori_yyerror(ORI_YYLTYPE *lloc, ori_parser *p, const char *msg);
 %token KW_TRUE "true" KW_VAR "var" KW_WHILE "while"
 /* The lexer recognizes these keywords only in context. */
 %token KW_GRAMMAR "grammar" KW_TYPE "type" KW_TEST "test" KW_RULE "rule" KW_TOKEN "token" KW_SKIP "skip"
+%token KW_PRECEDENCE "precedence" KW_EXTENDS "extends" KW_OVERRIDE "override" KW_PROP "prop"
+%token KW_TRAIT "trait" KW_IMPL "impl" KW_ATTR "attr" KW_REWRITE "rewrite"
+/* Alternative labels (#Add) and quasi-quotes (`...${x}...`) */
+%token <node> HASH_LABEL "#Label"
+%token <node> QUOTE "quote" QUOTE_HEAD "quote start" QUOTE_MID "quote middle" QUOTE_TAIL "quote end"
 /* The lexer stores each operator's token number in op. */
 %token <op> PLUS "+" MINUS "-" STAR "*" SLASH "/" PERCENT "%" LT "<" GT ">" BANG "!"
 %token <op> EQ "==" NE "!=" LE "<=" GE ">=" ANDAND "&&" OROR "||" PIPEGT "|>"
@@ -108,6 +113,8 @@ void ori_yyerror(ORI_YYLTYPE *lloc, ori_parser *p, const char *msg);
 %nterm <node> if_expr match_expr match_arm map_entry
 %nterm <node> pattern pattern_alt pattern_primary literal_pat ctor_path pattern_field list_pat_item
 %nterm <node> grammar_decl grammar_item attribute rule_head pub_opt
+%nterm <node> attrs1 type_param type_bounds trait_decl trait_item fn_sig impl_decl attr_decl rewrite_decl prop_decl
+%nterm <node> quote_lit quote_parts quote_pat quote_pat_parts prec_level prec_op override_opt
 %nterm <node> peg_choice peg_alts peg_alt peg_seq peg_item peg_prefix peg_labeled peg_postfix peg_primary
 
 /* ---- Precedence increases from top to bottom ---- */
@@ -189,12 +196,20 @@ item_sep : COMMA | NL ;
 top_item
     : decl                          { $$ = $1; }
     | KW_PUB decl                   { $$ = N1(PUB, @$, $2); }
+    | attrs1 decl                   { $$ = N2(ATTRIBUTED, @$, $1, $2); }
+    | attrs1 KW_PUB decl            { $$ = N2(ATTRIBUTED, @$, $1, N1(PUB, @$, $3)); }
     | error                         { $$ = N0(ERROR, @$); }
+    ;
+/* Attributes before a declaration, such as @derive(Eq). A newline may follow each one. */
+attrs1
+    : attribute NL?                 { $$ = ori_list1(p, $1, @$); }
+    | attrs1 attribute NL?          { $$ = ori_push(p, $1, $2, @2); }
     ;
 
 decl
     : import_decl | fn_decl | struct_decl | enum_decl | type_decl
     | let_decl | grammar_decl | test_decl
+    | trait_decl | impl_decl | attr_decl | rewrite_decl | prop_decl
     ;
 
 /* ---- import ---- */
@@ -211,7 +226,7 @@ name : LIDENT | UIDENT ;
 
 /* ---- Functions and methods ---- */
 fn_decl
-    : KW_FN fn_name opt(brackets1(UIDENT))[vars] args(param)[params]
+    : KW_FN fn_name opt(brackets1(type_param))[vars] args(param)[params]
       opt_after(ARROW, type)[result] block
         { $$ = N5(FN_DECL, @$, $fn_name, $vars, $params, $result, $block); }
     ;
@@ -220,6 +235,14 @@ fn_name
     | UIDENT DOT LIDENT             { $$ = N2(METHOD_NAME, @$, $1, $3); }
     ;
 param : LIDENT opt_after(COLON, type) { $$ = N2(PARAM, @$, $1, $2); } ;
+type_param
+    : UIDENT                        { $$ = $1; }
+    | UIDENT COLON type_bounds      { $$ = N2(TYPE_PARAM, @$, $1, $3); }
+    ;
+type_bounds
+    : type_path                     { $$ = ori_list1(p, $1, @$); }
+    | type_bounds PLUS type_path    { $$ = ori_push(p, $1, $3, @3); }
+    ;
 
 /* ---- Type definitions ---- */
 struct_decl
@@ -245,6 +268,39 @@ type_decl
         { $$ = N3(TYPE_DECL, @$, $UIDENT, $vars, $type); }
     ;
 test_decl : KW_TEST STRING block    { $$ = N2(TEST_DECL, @$, $2, $3); } ;
+
+/* A trait lists method signatures. A body gives the default implementation. */
+trait_decl
+    : KW_TRAIT UIDENT opt(brackets1(type_param))[vars] LBRACE seq0(term+, trait_item)[items] RBRACE
+        { $$ = N3(TRAIT_DECL, @$, $UIDENT, $vars, $items); }
+    ;
+trait_item
+    : fn_sig                        { $$ = $1; }
+    | fn_sig block                  { $$ = $1; ori_push(p, $$, $2, @2); $$->kind = ORI_FN_DECL; $$->loc = @$; }
+    ;
+fn_sig
+    : KW_FN LIDENT opt(brackets1(type_param))[vars] args(param)[params] opt_after(ARROW, type)[result]
+        { $$ = N4(FN_SIG, @$, $LIDENT, $vars, $params, $result); }
+    ;
+impl_decl
+    : KW_IMPL type[trait] KW_FOR type[target] LBRACE seq0(term+, fn_decl)[fns] RBRACE
+        { $$ = N3(IMPL_DECL, @$, $trait, $target, $fns); }
+    ;
+/* An attribute of a syntax tree node, evaluated lazily and cached per node */
+attr_decl
+    : KW_ATTR UIDENT DOT LIDENT COLON type ASSIGN expr
+        { $$ = N4(ATTR_DECL, @$, $2, $4, $6, $8); }
+    ;
+/* Rewrite rules have the same shape as match arms. */
+rewrite_decl
+    : KW_REWRITE UIDENT KW_FOR type LBRACE seq0(item_sep, match_arm)[arms] RBRACE
+        { $$ = N3(REWRITE_DECL, @$, $UIDENT, $type, $arms); }
+    ;
+/* A property test draws values from a generator and runs the block for each one. */
+prop_decl
+    : KW_PROP STRING KW_FOR pattern KW_IN expr block
+        { $$ = N4(PROP_DECL, @$, $STRING, $pattern, $expr, $block); }
+    ;
 let_decl
     : KW_LET pattern opt_after(COLON, type)[annotation] ASSIGN expr
         { $$ = N3(LET, @$, $pattern, $annotation, $expr); }
@@ -297,6 +353,7 @@ postfix
     | postfix LBRACKET expr RBRACKET                      { $$ = N2(INDEX, @$, $1, $3); }
     | postfix DOT name                          { $$ = N2(MEMBER, @$, $1, $3); }
     | postfix QUESTION                               { $$ = N1(TRY, @$, $1); }
+    | postfix quote_lit                              { $$ = N2(QUOTE_RULE, @$, $1, $2); }
     ;
 arg
     : expr                          { $$ = $1; }
@@ -318,6 +375,7 @@ primary
     | if_expr                       { $$ = $1; }
     | match_expr                    { $$ = $1; }
     | lambda                        { $$ = $1; }
+    | quote_lit                     { $$ = $1; }
     ;
 map_entry : expr COLON expr           { $$ = N2(MAP_ENTRY, @$, $1, $3); } ;
 lambda
@@ -332,6 +390,25 @@ string
 interp_parts
     : expr                          { $$ = ori_list1(p, $1, @$); }
     | interp_parts STR_MID expr     { ori_push(p, $1, $2, @2); $$ = ori_push(p, $1, $3, @3); }
+    ;
+/* Quasi-quotes such as `${a} + 0` build or match trees in the target language's syntax. */
+quote_lit
+    : QUOTE                         { $$ = N1(QUOTE_LIT, @$, $1); }
+    | QUOTE_HEAD quote_parts QUOTE_TAIL
+        { $$ = N1(QUOTE_LIT, @$, $1); for (int i = 0; i < $2->n; i++) ori_push(p, $$, $2->kids[i], @$); ori_push(p, $$, $3, @$); }
+    ;
+quote_parts
+    : expr                          { $$ = ori_list1(p, $1, @$); }
+    | quote_parts QUOTE_MID expr    { ori_push(p, $1, $2, @2); $$ = ori_push(p, $1, $3, @3); }
+    ;
+quote_pat
+    : QUOTE                         { $$ = N1(PAT_QUOTE, @$, $1); }
+    | QUOTE_HEAD quote_pat_parts QUOTE_TAIL
+        { $$ = N1(PAT_QUOTE, @$, $1); for (int i = 0; i < $2->n; i++) ori_push(p, $$, $2->kids[i], @$); ori_push(p, $$, $3, @$); }
+    ;
+quote_pat_parts
+    : pattern                       { $$ = ori_list1(p, $1, @$); }
+    | quote_pat_parts QUOTE_MID pattern { ori_push(p, $1, $2, @2); $$ = ori_push(p, $1, $3, @3); }
     ;
 if_expr
     : KW_IF expr block                          { $$ = N3(IF, @$, $2, $3, NULL); }
@@ -368,6 +445,9 @@ pattern_primary
     | LPAREN pattern COMMA seq0(COMMA, pattern) RPAREN
         { $$ = N1(PAT_TUPLE, @$, $2); for (int i = 0; i < $4->n; i++) ori_push(p, $$, $4->kids[i], @$); }
     | LBRACKET seq0(COMMA, list_pat_item) RBRACKET  { $$ = RETAG($2, PAT_LIST); $$->loc = @$; }
+    | quote_pat                         { $$ = $1; }
+    | LIDENT quote_pat                  { $$ = N2(QUOTE_RULE, @$, $1, $2); }
+    | ctor_path DOT LIDENT quote_pat    { $$ = N2(QUOTE_RULE, @$, N2(MEMBER, @$, $1, $3), $4); }
     ;
 literal_pat
     : INT | FLOAT | STRING
@@ -394,17 +474,25 @@ list_pat_item
 
 /* ---- Grammar blocks ignore newlines because each item starts with a keyword. ---- */
 grammar_decl
-    : KW_GRAMMAR UIDENT LBRACE many(grammar_item) RBRACE   { $$ = N2(GRAMMAR_DECL, @$, $2, $4); }
+    : KW_GRAMMAR UIDENT LBRACE many(grammar_item) RBRACE   { $$ = N3(GRAMMAR_DECL, @$, $2, $4, NULL); }
+    | KW_GRAMMAR UIDENT[name] KW_EXTENDS UIDENT[parent] LBRACE many(grammar_item)[items] RBRACE
+        { $$ = N3(GRAMMAR_DECL, @$, $name, $items, $parent); }
     ;
 grammar_item
     : rule_head ASSIGN peg_choice              { $$ = $1; ori_push(p, $$, $3, @3); }
     | KW_SKIP ASSIGN peg_choice                { $$ = N1(SKIP_DECL, @$, $3); }
     ;
 rule_head
-    : many(attribute)[attrs] pub_opt rule_kind LIDENT[id]
+    : many(attribute)[attrs] pub_opt override_opt rule_kind LIDENT[id]
       opt(brackets1(LIDENT))[params] opt_after(COLON, type)[result]
-        { @$.start = $attrs->n ? $attrs->kids[0]->loc.start : $pub_opt ? @pub_opt.start : @3.start;
-          $$ = ori_node_op(p, ORI_RULE_DECL, $3, @$, 5, $attrs, $pub_opt, $id, $params, $result); }
+        { @$.start = $attrs->n ? $attrs->kids[0]->loc.start : $pub_opt ? @pub_opt.start : $override_opt ? @override_opt.start : @4.start;
+          if ($override_opt) ori_push(p, $attrs, $override_opt, @override_opt);
+          $$ = ori_node_op(p, ORI_RULE_DECL, $4, @$, 5, $attrs, $pub_opt, $id, $params, $result); }
+    ;
+/* Store override as an @override attribute so rule nodes keep their shape. */
+override_opt
+    : %empty                            { $$ = NULL; }
+    | KW_OVERRIDE                       { $$ = N2(ATTRIBUTE, @$, ori_leaf_str(p, ORI_MAGIC, @$, "override", 8), NULL); }
     ;
 pub_opt
     : %empty                            { $$ = NULL; }
@@ -412,7 +500,7 @@ pub_opt
     ;
 attribute
     : AT_IDENT                                  { $$ = N2(ATTRIBUTE, @$, $1, NULL); }
-    | AT_IDENT args(expr)                       { $$ = N2(ATTRIBUTE, @$, $1, $2); }
+    | AT_IDENT args(arg)                        { $$ = N2(ATTRIBUTE, @$, $1, $2); }
     ;
 
 peg_choice
@@ -426,6 +514,7 @@ peg_alts
 peg_alt
     : peg_seq                           { $$ = N2(PEG_ALT, @$, $1, NULL); }
     | peg_seq FAT_ARROW expr            { $$ = N2(PEG_ALT, @$, $1, $3); }
+    | peg_seq HASH_LABEL                { $$ = N3(PEG_ALT, @$, $1, NULL, $2); }
     ;
 peg_seq
     : peg_item                          { $$ = N1(PEG_SEQ, @$, $1); }
@@ -461,6 +550,15 @@ peg_primary
     | delimited(LPAREN, peg_choice, RPAREN)<node>
     | LPAREN RPAREN                           { $$ = N0(PEG_EMPTY, @$); }
     | CARET                               { $$ = N0(PEG_CUT, @$); }
+    | KW_PRECEDENCE peg_primary[atom] LBRACE seq0(term+, prec_level)[levels] RBRACE
+        { $$ = N2(PEG_PREC, @$, $atom, $levels); }
+    ;
+/* One level per line, loosest first: left, right, nonassoc, prefix, or postfix */
+prec_level
+    : LIDENT seq1(COMMA, prec_op)       { $$ = N2(PREC_LEVEL, @$, $1, $2); }
+    ;
+prec_op
+    : peg_primary FAT_ARROW expr        { $$ = N2(PREC_OP, @$, $1, $3); }
     ;
 
 %%

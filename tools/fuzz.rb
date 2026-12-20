@@ -21,7 +21,8 @@ abort "Lrama produced no nonempty inputs" if generated.empty?
 
 seeds = generated + Dir["test/fixtures/**/*.ori"].map { File.binread(_1) }
 pieces = "(){}[]\"'\\$@|&!?.,:;=<>+-*/%^_ \n\tabcXYZ019".chars +
-         ["${", "=>", "->", "..", "grammar G {", "rule r =", "re\"", "/*", "*/", "//"]
+         ["${", "=>", "->", "..", "grammar G {", "rule r =", "re\"", "/*", "*/", "//",
+          "`", "#Num", "precedence a {", "extends", "override", "trait T", "impl T for", "attr T.", "prop \""]
 FileUtils.mkdir_p("tmp/fuzz")
 input = "tmp/fuzz/input.ori"
 failures = 0

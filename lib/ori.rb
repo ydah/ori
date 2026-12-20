@@ -21,7 +21,7 @@ module Ori
     return result unless result.success?
 
     result.ast.children.each do |node|
-      decl = node.type == :pub ? node[0] : node
+      decl = node.decl
       next unless decl.type == :grammar_decl
       result.diagnostics.concat(PEG::Grammar.new(decl, result.source).diagnostics)
     end

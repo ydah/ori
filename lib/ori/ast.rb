@@ -8,6 +8,15 @@ module Ori
     Node = Data.define(:type, :op, :value, :children, :loc) do
       def [](index) = children[index]
 
+      # The declaration inside `pub` and attribute wrappers.
+      def decl = %i[pub attributed].include?(type) ? children.last.decl : self
+      def public? = type == :pub || (type == :attributed && children.last.public?)
+
+      def attributes
+        return children.first.children + children.last.attributes if type == :attributed
+        []
+      end
+
       def to_sexp
         head = [type, op, value].compact.map { _1.is_a?(String) ? _1.inspect : _1.to_s }.join(" ")
         return "(#{head})" if children.empty?

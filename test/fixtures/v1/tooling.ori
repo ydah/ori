@@ -1,0 +1,34 @@
+// 文法に付けた属性から、エディタの機能と LR 版の構文解析器を作る
+@backend(lr)
+@ast
+pub grammar Mini {
+  skip = (re"[ \t\r\n]+" | comment)*
+
+  @highlight("comment") token comment = "//" (!'\n' any)*
+  @highlight("keyword") token kw_let = "let" !ident_char
+  token ident_char = 'a'..'z' | 'A'..'Z' | '0'..'9' | '_'
+  token ident: String = re"[A-Za-z_][A-Za-z0-9_]*"
+
+  @scope @fold pub rule block = "{" stmts:stmt* "}" #Block
+  rule stmt = let_stmt | expr_stmt
+  @def(name) @symbol("variable") rule let_stmt = kw_let name:ident "=" value:expr ";" #Let
+  rule expr_stmt = e:expr ";" #ExprStmt
+  rule expr = precedence term {
+    left "+" => Add, "-" => Sub
+    left "*" => Mul
+  }
+  rule term =
+    | n:re"[0-9]+" #Lit
+    | variable
+    | "(" e:expr ")" => e
+  @ref(name) rule variable = name:ident #Var
+}
+
+// インデントで区切る言語（Python 風）の一部
+pub grammar Indented {
+  skip = re"[ \t]+"
+  pub rule suite = ":" newline body:indent[stmt+] => body
+  rule stmt = s:simple newline => s
+  rule simple = re"[a-z]+"
+  token newline = re"\r?\n"
+}

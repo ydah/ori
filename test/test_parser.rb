@@ -26,6 +26,15 @@ class TestParser < Minitest::Test
     end
   end
 
+  # v1 syntax: precedence blocks, inheritance, quasi-quotes, traits, and attributes
+  Dir["#{FIXTURES}/v1/*.ori"].each do |path|
+    name = File.basename(path, ".ori")
+    define_method("test_v1_#{name}") do
+      result = Ori::Parser.parse(File.read(path), path: path)
+      assert result.success?, result.diagnostics.map(&:render).join
+    end
+  end
+
   Dir["#{FIXTURES}/err/*.ori"].each do |path|
     name = File.basename(path, ".ori")
     define_method("test_diagnostics_#{name}") do

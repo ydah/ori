@@ -56,9 +56,9 @@ module Ori
         end
         ast.children.each do |item|
           imported = item.loc.is_a?(Source::Location)
-          next if imported && item.type != :pub
+          next if imported && !item.public?
           source = imported ? item.loc.source : @source
-          decl = item.type == :pub ? item[0] : item
+          decl = item.decl
           name = decl[0]
           if decl.type == :struct_decl && name.value == type.name
             decl[2].children.each { add(names, _1[0], :field, source) }
@@ -87,8 +87,8 @@ module Ori
         methods = []
         lets = []
         ast.children.each do |item|
-          next if public_only && item.type != :pub
-          decl = item.type == :pub ? item[0] : item
+          next if public_only && !item.public?
+          decl = item.decl
           name = decl[0]
           case decl.type
           when :import

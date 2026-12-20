@@ -1,0 +1,24 @@
+import calc.{Calc2, Expr}
+
+// 対象言語の構文のまま書ける書き換え規則
+rewrite Simplify for Expr {
+  `${a} + 0` => a
+  `0 + ${a}` => a
+  `${a} * 1` => a
+  `${_} * 0` => `0`
+}
+
+fn simplify(e: Expr) -> Expr {
+  Simplify.apply(e, strategy: Strategy.BottomUp)
+}
+
+fn is_double(e: Expr) -> Bool {
+  match e {
+    Calc2.expr`${x} + ${y}` if x == y => true
+    _ => false
+  }
+}
+
+fn twice(e: Expr) -> Expr {
+  Calc2.expr`${e} + ${e}`
+}
