@@ -1,0 +1,71 @@
+/*
+ * ori_ext.c -- Convert C AST nodes to Ori::AST::Node objects in Ruby.
+ * Lexing, parsing, and AST construction run independently of Ruby's API and garbage collector.
+ */
+#include <ruby.h>
+#include <ruby/encoding.h>
+#include "ast.h"
+#include "parser.h"
+
+static VALUE cNode;
+static ID id_new;
+static VALUE kind_syms[ORI_KIND_COUNT];
+
+static VALUE convert(ori_node *n) {
+  if (!n) return Qnil;
+  VALUE kids = rb_ary_new_capa(n->n);
+  for (int i = 0; i < n->n; i++) rb_ary_push(kids, convert(n->kids[i]));
+
+  VALUE value = Qnil;
+  switch (n->kind) {
+  case ORI_INT:   value = LL2NUM(n->ival); break;
+  case ORI_BOOL:  value = n->ival ? Qtrue : Qfalse; break;
+  case ORI_FLOAT: value = DBL2NUM(n->fval); break;
+  default:
+    if (n->str) value = rb_utf8_str_new(n->str, n->len);
+  }
+
+  VALUE op = Qnil;
+  if (n->kind == ORI_RULE_DECL) op = ID2SYM(rb_intern(n->op == KW_TOKEN ? "token" : "rule"));
+  else if (ori_op_name(n->op)) op = ID2SYM(rb_intern(ori_op_name(n->op)));
+
+  VALUE loc = rb_range_new(INT2NUM(n->loc.start), INT2NUM(n->loc.end), 1);
+  VALUE args[5] = { kind_syms[n->kind], op, value, kids, loc };
+  /* Data.new converts positional arguments to the keyword arguments required by Data#initialize. */
+  return rb_funcallv(cNode, id_new, 5, args);
+}
+
+/* Ori::Native.parse(source) -> [ast, diagnostics] */
+static VALUE native_parse(VALUE self, VALUE src) {
+  src = rb_str_export_to_enc(StringValue(src), rb_utf8_encoding());
+  ori_parser p;
+  ori_parser_init(&p, RSTRING_PTR(src), (int)RSTRING_LEN(src));
+  ori_parse(&p);
+
+  VALUE ast = convert(p.root);
+  VALUE diags = rb_ary_new_capa(p.ndiags);
+  for (int i = 0; i < p.ndiags; i++) {
+    ori_diag *d = &p.diags[i];
+    rb_ary_push(diags, rb_ary_new_from_args(3,
+      rb_str_new_cstr(d->code),
+      rb_utf8_str_new_cstr(d->msg),
+      rb_range_new(INT2NUM(d->loc.start), INT2NUM(d->loc.end), 1)));
+  }
+  ori_parser_free(&p);
+  RB_GC_GUARD(src);
+  return rb_ary_new_from_args(2, ast, diags);
+}
+
+RUBY_FUNC_EXPORTED void Init_ori_ext(void) {
+  VALUE mOri = rb_define_module("Ori");
+  VALUE mAST = rb_define_module_under(mOri, "AST");
+  VALUE mNative = rb_define_module_under(mOri, "Native");
+  cNode = rb_const_get(mAST, rb_intern("Node"));
+  rb_gc_register_mark_object(cNode);
+  id_new = rb_intern("new");
+  for (int k = 0; k < ORI_KIND_COUNT; k++) {
+    kind_syms[k] = ID2SYM(rb_intern(ori_kind_name((ori_kind)k)));
+  }
+  rb_define_module_function(mNative, "parse", native_parse, 1);
+  rb_define_const(mNative, "LRAMA_GENERATED", Qtrue);
+}

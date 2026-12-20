@@ -1,0 +1,80 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+
+class TestParser < Minitest::Test
+  FIXTURES = File.expand_path("fixtures", __dir__)
+  SNAPSHOTS = File.expand_path("snapshots", __dir__)
+
+  # All valid programs should parse without errors.
+  Dir["#{FIXTURES}/ok/*.ori"].each do |path|
+    name = File.basename(path, ".ori")
+    define_method("test_ok_#{name}") do
+      result = Ori::Parser.parse(File.read(path), path: path)
+      assert result.success?, result.diagnostics.map(&:render).join
+    end
+
+    # Set UPDATE=1 to regenerate the expected syntax trees.
+    define_method("test_snapshot_#{name}") do
+      sexp = Ori::Parser.parse(File.read(path), path: path).ast.to_sexp
+      snap = File.join(SNAPSHOTS, "#{name}.sexp")
+      if ENV["UPDATE"] || !File.exist?(snap)
+        File.write(snap, sexp + "\n")
+        skip "snapshot written: #{snap}"
+      end
+      assert_equal File.read(snap).chomp, sexp
+    end
+  end
+
+  def test_precedence
+    ast = Ori::Parser.parse("fn f() { 1 + 2 * 3 - 4 }").ast
+    expr = ast[0][4][0]
+    assert_equal "(binary - (binary + (int 1) (binary * (int 2) (int 3))) (int 4))", expr.to_sexp
+  end
+
+  def test_newline_inside_parens_is_ignored
+    ast = Ori::Parser.parse("fn f() {\n  g(1,\n    2)\n}").ast
+    assert_equal :call, ast[0][4][0].type
+  end
+
+  def test_leading_pipe_continues_line
+    ast = Ori::Parser.parse("fn f() {\n  xs\n    |> g()\n}").ast
+    assert_equal :"|>", ast[0][4][0].op
+  end
+
+  def test_contextual_keywords_are_identifiers_elsewhere
+    src = "fn f() {\n  let token = 1\n  let rule = token\n  let test = rule\n  test\n}"
+    assert Ori::Parser.parse(src).success?
+  end
+
+  def test_error_has_location
+    result = Ori::Parser.parse("fn main() {\n  let = 3\n}", path: "x.ori")
+    refute result.success?
+    d = result.diagnostics.first
+    assert_equal "E0100", d.code
+    assert_equal [2, 7], result.source.line_col(d.loc.begin)
+  end
+
+  def test_multiple_errors_are_reported
+    src = "fn main() {\n  let = 3\n  print(1)\n}\nfn g() -> Int {\n  1 +\n}"
+    errors = Ori::Parser.parse(src).diagnostics.select { _1.severity == :error }
+    assert_equal 2, errors.size
+  end
+end
+
+class TestInterp < Minitest::Test
+  def run_ori(src)
+    out = StringIO.new
+    Ori::Interp.new(out: out).run(Ori::Parser.parse(src).ast)
+    out.string
+  end
+
+  def test_hello
+    assert_equal "Hello\n", run_ori(%(fn main() {\n  print("Hello")\n}))
+  end
+
+  def test_match_and_enum
+    src = File.read(File.expand_path("fixtures/ok/calc_ast.ori", __dir__))
+    assert_equal "Add(Num(1), Mul(Num(2), Num(3))) = 7\n", run_ori(src)
+  end
+end

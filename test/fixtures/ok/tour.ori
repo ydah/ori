@@ -1,0 +1,76 @@
+import std/list
+import std/map as m
+
+struct Point {
+  x: Int
+  y: Int
+}
+
+fn Point.manhattan(self, other: Point) -> Int {
+  abs(self.x - other.x) + abs(self.y - other.y)
+}
+
+type Pairs[T] = List[(T, T)]
+
+pub fn map_all[A, B](xs: List[A], f: fn(A) -> B) -> List[B] {
+  var out = []
+  for x in xs {
+    out = out + [f(x)]
+  }
+  out
+}
+
+fn first_word(s: String) -> Option[String] {
+  let words = s.split(" ")
+  if words.is_empty() { None } else { Some(words[0]) }
+}
+
+fn parse_port(s: String) -> Result[Int, String] {
+  let n = s.to_int_checked()?
+  if n < 0 || n > 65535 {
+    return Err("port out of range: ${n}")
+  }
+  Ok(n)
+}
+
+fn classify(c: Char) -> String {
+  match c {
+    'a'..'z' | 'A'..'Z' => "letter"
+    '0'..'9' => "digit"
+    ' ' | '\t' => "space"
+    _ => "other"
+  }
+}
+
+fn describe(xs: List[Int]) -> String {
+  match xs {
+    [] => "empty"
+    [x] => "one: ${x}"
+    [x, y, ..rest] if x < y => "ascending start, ${rest.len()} more"
+    [_, ..] => "many"
+  }
+}
+
+fn main() {
+  let p = Point(x: 1, y: 2)
+  let q = Point(x: 4, y: 6)
+  let doubled = [1, 2, 3]
+    |> map_all(fn(x) => x * 2)
+  let table = ["a": 1, "b": 2]
+  let empty = [:]
+  let pair = (p, q)
+  var i = 0
+  while i < 3 {
+    i += 1
+  }
+  let total = doubled.fold(0, fn(acc, x) {
+    let next = acc + x
+    next
+  })
+  if total > 10 && i == 3
+    || false {
+    print("total=${total} dist=${p.manhattan(q)}")
+  } else {
+    print("small")
+  }
+}

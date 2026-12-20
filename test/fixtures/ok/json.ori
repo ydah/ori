@@ -1,0 +1,49 @@
+// A JSON parser written in Ori
+pub enum Json {
+  Null
+  Bool(Bool)
+  Number(Float)
+  Str(String)
+  Array(List[Json])
+  Object(List[(String, Json)])
+}
+
+pub grammar JsonGrammar {
+  skip = (' ' | '\t' | '\r' | '\n')*
+
+  pub rule document: Json = v:value eof => v
+
+  rule value: Json =
+    | "null"           => Null
+    | "true"           => Bool(true)
+    | "false"          => Bool(false)
+    | n:number         => Number(n)
+    | s:string         => Str(s)
+    | "[" ^ items:sep_by[value, ","] "]" else error("expected ']'") => Array(items)
+    | "{" ^ members:sep_by[member, ","] "}" else error("expected '}'") => Object(members)
+
+  rule member: (String, Json) = k:string ":" ^ v:value => (k, v)
+
+  // A parameterized rule for a list of items separated by sep
+  rule sep_by[item, sep] = first:item rest:(sep x:item => x)* => [first] + rest
+    | () => []
+
+  token number: Float = text:re"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?" => text.to_float()
+  token string: String = "\"" chars:char_* "\"" => chars.join()
+  token char_: String =
+    | "\\" c:escape => c
+    | !('"' | '\\') c:any => c
+  token escape: String =
+    | "n" => "\n"
+    | "t" => "\t"
+    | "\"" => "\""
+    | "\\" => "\\"
+    | "u" hex:re"[0-9a-fA-F]{4}" => String.from_code(hex.to_int(16))
+}
+
+fn main() {
+  match JsonGrammar.document.parse("{\"a\": [1, 2, null]}") {
+    Ok(json) => print(json)
+    Err(e) => print(e.render())
+  }
+}

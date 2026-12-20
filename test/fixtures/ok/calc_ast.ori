@@ -1,0 +1,35 @@
+// An expression tree and its evaluator
+enum Expr {
+  Num(value: Int)
+  Add(lhs: Expr, rhs: Expr)
+  Sub(lhs: Expr, rhs: Expr)
+  Mul(lhs: Expr, rhs: Expr)
+  Neg(operand: Expr)
+}
+
+fn eval(e: Expr) -> Int {
+  match e {
+    Num(n)    => n
+    Add(a, b) => eval(a) + eval(b)
+    Sub(a, b) => eval(a) - eval(b)
+    Mul(a, b) => eval(a) * eval(b)
+    Neg(x)    => -eval(x)
+  }
+}
+
+// Simplify expressions such as x + 0 and x * 1.
+fn simplify(e: Expr) -> Expr {
+  match e {
+    Add(Num(0), x) | Add(x, Num(0)) => simplify(x)
+    Mul(Num(1), x) | Mul(x, Num(1)) => simplify(x)
+    Mul(Num(0), _) | Mul(_, Num(0)) => Num(0)
+    Add(a, b) => Add(simplify(a), simplify(b))
+    Mul(a, b) => Mul(simplify(a), simplify(b))
+    other     => other
+  }
+}
+
+fn main() {
+  let e = Add(Num(1), Mul(Num(2), Num(3)))
+  print("${e} = ${eval(e)}")
+}

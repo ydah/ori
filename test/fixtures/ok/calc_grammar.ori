@@ -1,0 +1,38 @@
+import calc/ast.{Expr, Num, Add, Sub, Mul, Div, Neg}
+
+// An arithmetic grammar with direct left recursion
+pub grammar Calc {
+  skip = re"[ \t\r\n]+"
+
+  pub rule expr: Expr = sum
+
+  rule sum: Expr =
+    | l:sum "+" r:product => Add(l, r)
+    | l:sum "-" r:product => Sub(l, r)
+    | product
+
+  rule product: Expr =
+    | l:product "*" r:unary => Mul(l, r)
+    | l:product "/" r:unary => Div(l, r)
+    | unary
+
+  rule unary: Expr =
+    | "-" e:unary => Neg(e)
+    | atom
+
+  rule atom: Expr =
+    | n:number => Num(n)
+    | "(" e:expr ")" else error("expected ')'") => e
+
+  token number: Int = digits:re"[0-9]+" => digits.to_int()
+}
+
+test "builds a tree that respects operator precedence" {
+  let tree = Calc.expr.parse("1 + 2 * 3")?
+  assert(tree == Add(Num(1), Mul(Num(2), Num(3))))
+}
+
+test "reports the location of a missing closing parenthesis" {
+  let err = Calc.expr.parse("(1 + 2").unwrap_err()
+  assert_snapshot(err.render())
+}

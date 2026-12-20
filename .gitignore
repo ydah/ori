@@ -1,0 +1,8 @@
+/tmp/
+/build/
+/pkg/
+*.so
+*.bundle
+/ext/ori/parser.c
+/ext/ori/parser.h
+/ext/ori/parser.output

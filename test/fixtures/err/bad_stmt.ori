@@ -1,0 +1,8 @@
+fn main() {
+  let = 3
+  print("still parsed")
+}
+
+fn other() -> Int {
+  1 +
+}
