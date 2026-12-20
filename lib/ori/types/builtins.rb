@@ -58,6 +58,13 @@ module Ori
         if (fields = @fields[t.name]) && (field = fields.last[name])
           return field.substitute(fields.first.zip(t.args).to_h)
         end
+        if (attr = @attr_types[[t.name, name]])
+          return attr
+        end
+        # Nodes of a type with attributes know their nearest ancestor of the same type.
+        if name == "parent" && t.name != "Syntax" && @attr_types.each_key.any? { _1[0] == t.name }
+          return option(t)
+        end
         if (method = @methods[[t.name, name]])
           sig = method.instantiate
           unify(node, sig.args.first, t)

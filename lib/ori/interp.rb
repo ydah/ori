@@ -81,6 +81,9 @@ module Ori
       @owners = {}
       @fields = {}
       @trait_defaults = {}
+      @attrs = {}
+      @attr_cache = {}.compare_by_identity
+      @parents = ObjectSpace::WeakMap.new
       install_builtins
     end
 
@@ -134,6 +137,9 @@ module Ori
         trait = (d[0].type == :type_app ? d[0][0] : d[0])[0].value
         given = d[2].children.to_h { [_1[0].value, method_closure(_1)] }
         @trait_defaults.fetch(trait, {}).merge(given).each { |method, fn| @methods[[target, method]] = fn }
+      when :attr_decl
+        @attrs[[name, d[1].value]] = Compiler.new.compile(d[3])
+        @track_parents = true unless name == "Syntax"
       when :struct_decl
         derive(d)
         constructor(name, name, d[2].children.map { _1[0].value })
@@ -169,9 +175,50 @@ module Ori
       @globals[name] = if fields.empty? && variant
                          Variant.new(name, [])
                        else
-                         Builtin.new(fields, ->(*args) { Variant.new(name, args) })
+                         Builtin.new(fields, ->(*args) { @track_parents ? linked(name, args) : Variant.new(name, args) })
                        end
     end
+
+    # A node and the parent links of its children. A child without fields is copied, since
+    # every use of such a variant is otherwise the same object.
+    def linked(name, args)
+      args = args.map { _1.is_a?(Variant) && _1.fields.empty? && !BUILTIN_VARIANTS.include?(_1.name) ? Variant.new(_1.name, []) : _1 }
+      node = Variant.new(name, args)
+      link = lambda do |child|
+        case child
+        when Variant then @parents[child] = node
+        when Array then child.each(&link)
+        end
+      end
+      args.each(&link)
+      node
+    end
+
+    BUILTIN_VARIANTS = %w[None].freeze
+
+    def ancestor(node)
+      owner = type_name(node)
+      current = node
+      while (current = @parents[current])
+        return current if type_name(current) == owner
+      end
+      nil
+    end
+
+    def attribute(node, name, code)
+      cache = @attr_cache[node] ||= {}
+      if cache.key?(name)
+        raise RuntimeError, "attribute `#{type_name(node)}.#{name}` depends on itself" if cache[name].equal?(Computing)
+        return cache[name]
+      end
+      cache[name] = Computing
+      cache[name] = execute(code, @root.child("self" => node))
+    rescue StandardError
+      cache.delete(name) if cache[name].equal?(Computing)
+      raise
+    end
+
+    Computing = Object.new.freeze
 
     def call(f, args, node = nil)
       unless f.is_a?(Builtin) || f.is_a?(Closure)

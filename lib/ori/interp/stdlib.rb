@@ -76,6 +76,11 @@ module Ori
       if v.is_a?(Variant) && (field = @fields[v.name]&.index(name))
         return v.fields[field]
       end
+      unless @attrs.empty?
+        code = @attrs[[type_name(v), name]]
+        return attribute(v, name, code) if code
+        return option(ancestor(v)) if name == "parent" && @track_parents && v.is_a?(Variant)
+      end
       if !@methods.empty? && (fn = @methods[[type_name(v), name]])
         return builtin { |*args| fn.fn.call(v, *args) } if fn.is_a?(Builtin)
         return Closure.new(fn.params.drop(1), fn.body, fn.env.child(fn.params.first => v))

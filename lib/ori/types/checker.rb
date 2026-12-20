@@ -34,6 +34,7 @@ module Ori
         @loop_depth = 0
         @params = {}
         @impl_bodies = []
+        @attr_types = {}
         @decl_attributes = {}.compare_by_identity
         builtins
         builtin_traits
@@ -77,6 +78,7 @@ module Ori
         decls.each { derive(_1, @decl_attributes.fetch(_1, [])) if %i[struct_decl enum_decl].include?(_1.type) }
         decls.each { declare_fn(_1) if _1.type == :fn_decl }
         decls.each { declare_impl(_1) if _1.type == :impl_decl }
+        decls.each { declare_attr(_1) if _1.type == :attr_decl }
         decls.each { infer(_1) if _1.type == :let }
         decls.each { check_grammar(_1) if _1.type == :grammar_decl }
         decls.each do |d|
@@ -84,6 +86,7 @@ module Ori
           when :fn_decl then check_fn(d)
           when :test_decl then function(:test) { infer(d[1]) }
           when :trait_decl then check_trait_defaults(d)
+          when :attr_decl then check_attr(d)
           end
         end
         @impl_bodies.each { check_impl(_1) }
@@ -205,6 +208,24 @@ module Ori
           return error(d[0], "the first parameter of a method must be `self`")
         end
         @methods[key] = scheme
+      end
+
+      # attr T.name: R = e, computed on demand for each node of type T (design 10.1)
+      def declare_attr(d)
+        owner = d[0].value
+        return undefined(d[0]) unless @arities.key?(owner)
+        key = [owner, d[1].value]
+        return duplicate(d[1]) if @attr_types.key?(key) || @fields.dig(owner, 1, d[1].value) || @methods.key?(key)
+        @attr_types[key] = annotation(d[2])
+      end
+
+      def check_attr(d)
+        owner = d[0].value
+        return unless (t = @attr_types[[owner, d[1].value]])
+        function(t) do
+          define(d[1].with(value: "self"), type(owner, *Array.new(@arities[owner]) { Variable.new }))
+          infer(d[3], t)
+        end
       end
 
       def check_fn(d)
