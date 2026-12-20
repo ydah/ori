@@ -3,6 +3,14 @@
 require_relative "test_helper"
 
 class TestVM < Minitest::Test
+  def assert_output_from_ori(expected, text)
+    program = Ori.check(text)
+    assert program.success?, program.diagnostics.map(&:render).join
+    out = StringIO.new
+    Ori::Interp.new(out: out).run(program.ast)
+    assert_equal expected, out.string
+  end
+
   def test_reuse_bytecode_with_different_environments
     expr = Ori::Parser.parse("let y = if x > 0 { 2 * x } else { 1 }").ast[0][2]
     code = Ori::Interp::Compiler.new.compile(expr)
@@ -13,7 +21,7 @@ class TestVM < Minitest::Test
   end
 
   def test_nested_calls_loops_and_short_circuit
-    program = Ori.check(<<~ORI)
+    assert_output_from_ori("false true 24\n", <<~ORI)
       fn count(n: Int) -> Int {
         var total = 0
         for x in 0..n {
@@ -32,14 +40,10 @@ class TestVM < Minitest::Test
         print(false && 1 / 0 == 0, true || 1 / 0 == 0, twice(4))
       }
     ORI
-    assert program.success?, program.diagnostics.map(&:render).join
-    out = StringIO.new
-    Ori::Interp.new(out: out).run(program.ast)
-    assert_equal "false true 24\n", out.string
   end
 
   def test_early_return_from_match_inside_loop
-    program = Ori.check(<<~ORI)
+    assert_output_from_ori("Some(2)\n", <<~ORI)
       fn pick(xs: List[Option[Int]]) -> Option[Int] {
         for item in xs {
           match item {
@@ -51,10 +55,33 @@ class TestVM < Minitest::Test
       }
       fn main() { print(pick([None, Some(1), Some(2), Some(3)])) }
     ORI
-    assert program.success?, program.diagnostics.map(&:render).join
-    out = StringIO.new
-    Ori::Interp.new(out: out).run(program.ast)
-    assert_equal "Some(2)\n", out.string
+  end
+
+  def test_break_in_while_condition_exits_the_inner_loop
+    assert_output_from_ori("2\n", <<~ORI)
+      fn main() {
+        var n = 0
+        while n < 2 {
+          while { break } { print(0) }
+          n += 1
+        }
+        print(n)
+      }
+    ORI
+  end
+
+  def test_continue_in_while_condition_rechecks_the_condition
+    assert_output_from_ori("1\n3\n4\n", <<~ORI)
+      fn main() {
+        var n = 0
+        while {
+          n += 1
+          if n == 2 { continue }
+          n < 4
+        } { print(n) }
+        print(n)
+      }
+    ORI
   end
 
   def test_vm_rejects_invalid_instructions

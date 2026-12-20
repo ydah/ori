@@ -4,7 +4,7 @@
   X(push) X(integer) X(get) X(list_lit) X(tuple) X(map_lit) X(interp) X(index) X(member) X(not) X(negate) \
   X(binary) X(and) X(or) X(call) X(pipe) X(enter) X(leave) X(drop) \
   X(let) X(var) X(assign) X(unless) X(jump) X(match) X(closure) X(iteration) \
-  X(again) X(for) X(return) X(try) X(break) X(continue)
+  X(again) X(for) X(return) X(try) X(break) X(continue) X(while_guard)
 
 #define ENUM(name) OP_##name,
 enum opcode { OPCODES(ENUM) };
@@ -120,6 +120,9 @@ static VALUE execute(VALUE self, VALUE runtime, VALUE code, VALUE env, VALUE sit
     case OP_try: result = rb_funcall(runtime, rb_intern("propagate"), 2, pop(stack), node); break;
     case OP_break: rb_throw("break", Qfalse);
     case OP_continue: rb_throw("continue", Qtrue);
+    case OP_while_guard:
+      if (!RTEST(pop(stack))) rb_throw("break", Qfalse);
+      continue;
     default: rb_raise(rb_eArgError, "invalid Ori opcode");
     }
     rb_ary_push(stack, result);

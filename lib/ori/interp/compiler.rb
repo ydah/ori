@@ -14,6 +14,12 @@ module Ori
         [@ops.freeze, @args.freeze, @sites.freeze].freeze
       end
 
+      def compile_while_iteration(condition, body)
+        expression(condition)
+        emit(:while_guard, condition)
+        compile(body)
+      end
+
       private
 
       # One opcode byte per instruction. Operands and source sites share its index.
@@ -97,11 +103,8 @@ module Ori
           emit(:closure, n, [n[0].children.map { _1[0].value }, Compiler.new.compile(n[2])])
         when :while
           start = @ops.bytesize
-          expression(n[0])
-          done = emit(:unless, n)
-          emit(:iteration, n, Compiler.new.compile(n[1]))
+          emit(:iteration, n, Compiler.new.compile_while_iteration(n[0], n[1]))
           emit(:again, n, start)
-          @args[done] = @ops.bytesize
           emit(:push, n)
         when :for
           expression(n[1])
