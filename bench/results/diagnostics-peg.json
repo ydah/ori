@@ -1,0 +1,38 @@
+{
+  "backend": "peg",
+  "ruby": "4.0.10",
+  "results": {
+    "json": {
+      "inputs": 264,
+      "rejected": 160,
+      "first": 0.788,
+      "count": 1.26,
+      "kept": 0.655,
+      "repaired": 0.613
+    },
+    "toml": {
+      "inputs": 279,
+      "rejected": 167,
+      "first": 0.814,
+      "count": 1.07,
+      "kept": 0.917,
+      "repaired": 1.0
+    },
+    "indent": {
+      "inputs": 124,
+      "rejected": 87,
+      "first": 0.839,
+      "count": 1.22,
+      "kept": 0.714,
+      "repaired": 1.0
+    },
+    "mini": {
+      "inputs": 145,
+      "rejected": 118,
+      "first": 0.873,
+      "count": 1.09,
+      "kept": 0.921,
+      "repaired": 0.975
+    }
+  }
+}

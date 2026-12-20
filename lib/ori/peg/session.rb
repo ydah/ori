@@ -24,7 +24,21 @@ module Ori
         @layout = []
       end
 
+      # A failed parse runs again with automatic recovery, which leaves accepted input unchanged.
       def parse(name)
+        match = attempt(name)
+        return match if @diagnostics.empty? || !@ir.recovers? || @recovering
+        first = [match, @diagnostics, @events]
+        @recovering = true
+        @memo, @diagnostics, @layout, @farthest, @expected = {}, [], [], -1, []
+        @events = [] if @events
+        match = attempt(name)
+        return match if @recovered
+        match, @diagnostics, @events = first
+        match
+      end
+
+      def attempt(name)
         match = catch(:abort) { apply(name, skip(0), [], !!@ir.skip) }
         if match
           stop = skip(match.last)
@@ -225,7 +239,7 @@ module Ori
         while stop < @text.bytesize
           found = rule ? probe { reference(rule, stop, frame) } : @text.byteslice(stop, text.bytesize) == text
           break if found
-          stop = character(nil, stop).last
+          stop = next_char(stop)
         end
         value = action(fallback, frame, pos, stop)
         frame.labels[label] = value if label
@@ -236,6 +250,87 @@ module Ori
         end
         [value, stop]
       end
+
+      def auto_recover(operand, pos, frame, start)
+        body, label, auto = operand
+        match = Native.peg_run(self, body, pos, frame)
+        return match if match || !@recovering || @probing
+        # One error for a run of missing elements at the same place
+        unless @diagnostics.last&.loc&.begin == pos
+          labels = []
+          if auto.opener && (at = @text.byteindex(auto.opener, start)) && at < pos
+            labels << [at...(at + auto.opener.bytesize), "`#{auto.opener}` opened here"]
+          end
+          @recovered = true
+          notes = auto.missing ? ["help: insert `#{auto.missing}`"] : []
+          @diagnostics << Diagnostic.new(code: "E0910", message: auto.message, loc: pos...pos, source: @source,
+                                         labels: labels, notes: notes)
+        end
+        stop = pos
+        stop = next_char(stop) until auto.sync.empty? || stop >= @text.bytesize || follows?(auto.sync, stop)
+        frame.labels[label] = nil if label
+        if @events
+          @events << [:missing, label || "expected", 0]
+          @events.push([:open, "ERROR"], [:token, "skipped", stop - pos], [:close]) if stop > pos
+        end
+        [nil, stop]
+      end
+
+      # A repetition, which in a recovering parse skips input that neither repeats nor follows it
+      def repeat(operand, pos, frame)
+        body, plus, auto = operand
+        values = []
+        loop do
+          mark = @events&.size
+          at = frame.skip ? skip(pos) : pos
+          match = at && Native.peg_run(self, body, at, frame)
+          if match
+            error(at, "repetition consumed no input") if match.last <= at
+            values << match.first
+            pos = match.last
+            next
+          end
+          @events&.slice!(mark..)
+          break if !@recovering || @probing || follows?(auto.sync, pos)
+          start = probe { skip_trivia(pos) }
+          break if start >= @text.bytesize
+          pos = skip_trivia(pos)
+          stop = next_char(start)
+          stop = next_char(stop) until stop >= @text.bytesize || follows?(auto.sync, stop) || probe { resumes?(body, stop, frame) }
+          # Report where the repetition failed, as a parse without recovery would.
+          at, message = @farthest >= start ? [@farthest, "expected #{@expected.join(' or ')}"] : [start, "unexpected input"]
+          unless @diagnostics.last&.loc&.begin == at
+            @diagnostics << Diagnostic.new(code: "E0910", message: message, loc: at...at, source: @source)
+          end
+          @recovered = true
+          @events.push([:open, "ERROR"], [:token, "skipped", stop - start], [:close]) if @events
+          pos = stop
+        end
+        return expected(pos, "repetition") if plus && values.empty?
+        [values, pos]
+      end
+
+      def resumes?(body, pos, frame)
+        at = frame.skip ? skip(pos) : pos
+        match = at && Native.peg_run(self, body, at, frame)
+        match && match.last > at
+      end
+
+      def follows?(sync, pos)
+        at = probe { skip_trivia(pos) }
+        sync.any? do |start|
+          case start
+          in :eof then at >= @text.bytesize
+          in String then @text.byteslice(at, start.bytesize) == start
+          in [:rule, name] then probe { apply(name, at, [], false) }
+          in [:regex, regex]
+            @scanner.pos = at
+            @scanner.match?(regex)
+          end
+        end
+      end
+
+      def next_char(pos) = pos + (@text.byteslice(pos, 4).force_encoding(Encoding::UTF_8).scrub[0] || " ").bytesize
 
       def scan(regex, pos)
         @scanner.pos = pos
@@ -275,6 +370,9 @@ module Ori
         return expr.value if expr.type == :string
         span = start...stop
         @interp.evaluate(expr, frame.labels.merge("@span" => span, "@text" => @text.byteslice(span)))
+      rescue StandardError
+        # After recovery an action may see a missing value; the parse has already failed.
+        raise unless @recovering
       end
 
       def expected(pos, label)
@@ -287,7 +385,7 @@ module Ori
       end
 
       def error(pos, message, recover: false)
-        @diagnostics << Diagnostic.new(code: "E0901", message: message, loc: pos...pos, source: @source)
+        @diagnostics << Diagnostic.new(code: "E0910", message: message, loc: pos...pos, source: @source)
         throw :abort unless recover
       end
     end

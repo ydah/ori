@@ -28,8 +28,8 @@ class TestCST < Minitest::Test
 
   def test_error_and_missing_nodes
     tree = load(fixture("grammar_check/recover.ori")).parser("list").parse_tree("[1, 2 x ]")
-    assert_equal %w[MISSING ERROR], tree.root.errors.map(&:kind)
-    assert_equal "x ]", tree.root.find("ERROR").first.text
+    assert_equal %w[ERROR], tree.root.errors.map(&:kind)
+    assert_equal "x ", tree.root.find("ERROR").first.text
     assert_equal 1, tree.diagnostics.size
   end
 

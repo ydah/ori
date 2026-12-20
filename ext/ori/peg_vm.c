@@ -128,6 +128,12 @@ static VALUE peg_run(VALUE native, VALUE run, VALUE program, VALUE start, VALUE 
     case 'E':
       match = rb_funcall(run, rb_intern("recover"), 3, arg, pos, frame);
       break;
+    case 'W':
+      match = rb_funcall(run, rb_intern("repeat"), 3, arg, pos, frame);
+      break;
+    case 'H':
+      match = rb_funcall(run, rb_intern("auto_recover"), 4, arg, pos, frame, start);
+      break;
     case 'A':
       value = rb_funcall(run, rb_intern("action"), 4, arg, frame, start, pos);
       continue;

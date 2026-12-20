@@ -18,10 +18,14 @@ module Ori
 
       attr_reader :word
 
+      # Whether a failed parse can be repeated with automatic recovery
+      def recovers? = !@auto.empty?
+
       def initialize(analysis)
         @regexes = analysis.regexes
         @analysis = analysis
         @word = analysis.word_pattern
+        @auto = analysis.auto_labels
         @coverage = PEG.coverage
         @skip = compile(analysis.skip) if analysis.skip
         @rules = analysis.rules.transform_values do |rule|
@@ -45,7 +49,16 @@ module Ori
             alt[0].children.each do |item|
               # A nested indent[...] starts right of the enclosing block, so skip without checking alignment.
               program.emit(layout?(item) ? "s" : "S") if @skip && !token
-              emit(program, item)
+              if (auto = @auto[item]) && auto.repeat
+                inner = item.type == :peg_label ? item[1] : item
+                program.emit("W", [compile(inner[0]), inner.type == :peg_plus, auto])
+                program.emit("=", item[0].value) if item.type == :peg_label
+              elsif auto
+                label = item[0].value if item.type == :peg_label
+                program.emit("H", [compile(item), label, auto])
+              else
+                emit(program, item)
+              end
             end
             if alt[1]
               program.emit("A", alt[1])

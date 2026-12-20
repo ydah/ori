@@ -7,6 +7,12 @@ module Ori
       BUILTINS = (%w[any eof] + LAYOUT).freeze
       attr_reader :diagnostics, :rules, :skip, :left_recursive, :regexes
 
+      # Automatic recovery for an element that must follow a literal used only once in the grammar
+      # (sync lists the literals that can follow, and :eof for the end of the input.) A repetition
+      # with a known follower recovers by skipping input that neither repeats nor follows it.
+      AutoLabel = Data.define(:message, :sync, :opener, :missing, :repeat)
+      CLOSERS = { ")" => "(", "]" => "[", "}" => "{" }.freeze
+
       def initialize(declaration, source)
         @source = source
         @diagnostics = []
@@ -44,6 +50,30 @@ module Ori
       attr_reader :word, :word_pattern
 
       def keyword?(text) = @word && !text.empty? && @word.match?(text)
+
+      # Medeiros, Alvez Junior and Mascarenhas's "unique" heuristic: once a sequence has matched a
+      # literal that appears nowhere else in the grammar, no other alternative can parse that input,
+      # so the failure of a later element is an error in the input. Recovery then records the
+      # error, skips to a literal that can follow, and goes on.
+      def auto_labels
+        @auto_labels ||= begin
+          @follow = Hash.new { |h, k| h[k] = [] }
+          @rules.each { |name, rule| @follow[name] = [:eof] if rule[1] }
+          resilient = @rules.reject { |_, rule| rule.op == :token }
+          loop do
+            before = @follow.transform_values(&:dup)
+            resilient.each { |name, rule| walk(rule[5], @follow[name], rule, nil) }
+            break if before == @follow
+          end
+          labels = {}.compare_by_identity
+          unique = unique_literals
+          resilient.each do |name, rule|
+            next if rule[0].children.any? { _1[0].value == "manual_recovery" }
+            walk(rule[5], @follow[name], rule, [labels, unique])
+          end
+          labels
+        end
+      end
 
       private
 
@@ -194,6 +224,115 @@ module Ori
           end
         elsif !%i[peg_not peg_and].include?(n.type)
           n.children.each { each_literal(_1, &blk) }
+        end
+      end
+
+      def unique_literals
+        counts = Hash.new(0)
+        all = []
+        @rules.each_value do |rule|
+          each_terminal(rule[5]) do |lit|
+            all << lit[0].value
+            counts[lit[0].value] += 1 unless rule.op == :token
+          end
+        end
+        counts.select do |text, count|
+          count == 1 && !text.empty? && all.none? { _1 != text && _1.start_with?(text) } &&
+            (@word || !text.match?(/\A\w+\z/))
+        end.keys
+      end
+
+      def each_terminal(n, &blk)
+        return unless n.is_a?(AST::Node)
+        return yield n if %i[peg_lit peg_char].include?(n.type)
+        n.children.each { each_terminal(_1, &blk) }
+      end
+
+      def each_sequence(n, &blk)
+        return unless n.is_a?(AST::Node)
+        return if %i[peg_not peg_and].include?(n.type)
+        yield n if n.type == :peg_seq
+        n.children.each { each_sequence(_1, &blk) }
+      end
+
+      # Pass the literals that can follow each expression down the tree: first to grow the FOLLOW
+      # sets of the rules, then, with labeling, to place recovery.
+      def walk(n, after, rule, labeling)
+        case n.type
+        when :peg_choice then n.children.each { walk(_1[0], after, rule, labeling) }
+        when :peg_seq
+          params = (rule[3]&.children || []).to_h { [_1.value, TERMINAL] }
+          afters = []
+          n.children.reverse_each do |item|
+            afters.unshift(after)
+            after = first(item, params).nullable ? literal_starts(item) | after : literal_starts(item)
+          end
+          n.children.each_with_index { |item, i| walk(item, afters[i], rule, labeling) }
+          label_sequence(n, afters, params, *labeling) if labeling
+        when :peg_star, :peg_plus then walk(n[0], literal_starts(n[0]) | after, rule, labeling)
+        when :peg_opt, :peg_else then walk(n[0], after, rule, labeling)
+        when :peg_label then walk(n[1], after, rule, labeling)
+        when :peg_ref
+          target = @rules[n[0].value]
+          @follow[n[0].value] |= after if target && target.op != :token && !labeling
+          (n[1]&.children || []).each { walk(_1, after, rule, labeling) }
+        end
+      end
+
+      def label_sequence(seq, afters, params, labels, unique)
+        committed = nil
+        seq.children.each_with_index do |item, i|
+          inner = item.type == :peg_label ? item[1] : item
+          if %i[peg_star peg_plus].include?(inner.type)
+            labels[item] = AutoLabel.new("unexpected input", afters[i], nil, nil, true) unless afters[i].empty? || afters[i].include?(:unknown)
+          elsif committed && !%i[peg_cut peg_and peg_not peg_else].include?(inner.type) && !first(item, params).nullable &&
+                !(inner.type == :peg_ref && params.key?(inner[0].value))
+            missing = inner[0].value if %i[peg_lit peg_char].include?(inner.type)
+            opener = CLOSERS[missing] if seq.children[0...i].any? { %i[peg_lit peg_char].include?(_1.type) && _1[0].value == CLOSERS[missing] }
+            sync = missing || afters[i].include?(:unknown) ? [] : afters[i]
+            labels[item] = AutoLabel.new("expected #{describe(inner)}", sync, opener, missing, false)
+          end
+          committed ||= %i[peg_lit peg_char].include?(inner.type) && unique.include?(inner[0].value)
+        end
+      end
+
+      # What can start an expression: literals, :eof, [:rule, name] for a token rule and
+      # [:regex, regex]; :unknown when that cannot be checked without parsing
+      def literal_starts(n, seen = {})
+        case n.type
+        when :peg_regex then @regexes[n] ? [[:regex, @regexes[n]]] : [:unknown]
+        when :peg_lit, :peg_char then [n[0].value]
+        when :peg_label then literal_starts(n[1], seen)
+        when :peg_seq
+          n.children.each_with_object([]) do |item, starts|
+            starts.concat(literal_starts(item, seen))
+            break starts unless first(item, {}).nullable
+          end
+        when :peg_choice then n.children.flat_map { literal_starts(_1[0], seen) }
+        when :peg_star, :peg_plus, :peg_opt, :peg_else then literal_starts(n[0], seen)
+        when :peg_ref
+          name = n[0].value
+          return [:eof] if name == "eof"
+          return literal_starts(n[1][0], seen) if LAYOUT.include?(name) && n[1]&.children&.one?
+          rule = @rules[name]
+          return [:unknown] if !rule || rule[3]
+          return [[:rule, name]] if rule.op == :token
+          return [] if seen[rule]
+          seen[rule] = true
+          literal_starts(rule[5], seen)
+        when :peg_and, :peg_not, :peg_cut, :peg_empty then []
+        else [:unknown]
+        end
+      end
+
+      def describe(n)
+        case n.type
+        when :peg_lit, :peg_char then "`#{n[0].value}`"
+        when :peg_ref then n[0].value
+        when :peg_label, :peg_plus then describe(n.type == :peg_label ? n[1] : n[0])
+        when :peg_choice then n.children.map { describe(_1[0]) }.uniq.join(" or ")
+        when :peg_seq then n.children.empty? ? "input" : describe(n[0])
+        else "input"
         end
       end
 

@@ -1,4 +1,4 @@
-error[E0901]: expected ')'
+error[E0910]: expected ')'
  --> (input):1:7
   |
 1 | (1 + 2
