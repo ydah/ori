@@ -20,6 +20,34 @@ class TestVM < Minitest::Test
     end
   end
 
+  def test_integer_arithmetic_across_representation_boundaries
+    assert_output_from_ori(<<~OUT, <<~ORI)
+      4611686018427387904 -4611686018427387905 4611686018427387904 4611686018427387904
+      -9223372036854775808 4611686018427387903 -3 -1
+      true true true true true true
+    OUT
+      fn main() {
+        let high = 4611686018427387903
+        let low = -4611686018427387904
+        print(high + 1, low - 1, -low, low / -1)
+        print(low * 2, 4611686018427387904 - 1, 7 / -2, -7 % 2)
+        print(high == high, low != high, low < high, high > low, low <= low, high >= high)
+      }
+    ORI
+  end
+
+  def test_integer_arithmetic_error_locations
+    {
+      "-4611686018427387904 * -2" => "integer overflow",
+      "1 % 0" => "division by zero"
+    }.each do |expr, message|
+      node = Ori::Parser.parse("let value = #{expr}").ast[0][2]
+      error = assert_raises(Ori::Interp::RuntimeError) { Ori::Interp.new.evaluate(node) }
+      assert_equal message, error.message
+      assert_equal node.loc, error.loc
+    end
+  end
+
   def test_nested_calls_loops_and_short_circuit
     assert_output_from_ori("false true 24\n", <<~ORI)
       fn count(n: Int) -> Int {

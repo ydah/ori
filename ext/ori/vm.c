@@ -1,4 +1,5 @@
 #include <ruby.h>
+#include <stdint.h>
 
 #define OPCODES(X) \
   X(push) X(integer) X(get) X(list_lit) X(tuple) X(map_lit) X(interp) X(index) X(member) X(not) X(negate) \
@@ -9,6 +10,30 @@
 #define ENUM(name) OP_##name,
 enum opcode { OPCODES(ENUM) };
 #undef ENUM
+
+static VALUE sym_add, sym_subtract, sym_multiply, sym_divide, sym_remainder;
+static VALUE sym_equal, sym_not_equal, sym_less, sym_less_equal, sym_greater, sym_greater_equal;
+
+static VALUE integer_binary(VALUE op, long left, long right) {
+  // Fixnums fit in half the range of long, so sums and differences fit in long.
+  if (op == sym_add) return LONG2NUM(left + right);
+  if (op == sym_subtract) return LONG2NUM(left - right);
+#if defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 5)
+  if (op == sym_multiply) {
+    int64_t product;
+    if (!__builtin_mul_overflow(left, right, &product)) return LL2NUM(product);
+  }
+#endif
+  if (op == sym_divide && right != 0) return LONG2NUM(left / right);
+  if (op == sym_remainder && right != 0) return LONG2NUM(left % right);
+  if (op == sym_equal) return left == right ? Qtrue : Qfalse;
+  if (op == sym_not_equal) return left != right ? Qtrue : Qfalse;
+  if (op == sym_less) return left < right ? Qtrue : Qfalse;
+  if (op == sym_less_equal) return left <= right ? Qtrue : Qfalse;
+  if (op == sym_greater) return left > right ? Qtrue : Qfalse;
+  if (op == sym_greater_equal) return left >= right ? Qtrue : Qfalse;
+  return Qundef;
+}
 
 static VALUE pop(VALUE stack) {
   if (!RARRAY_LEN(stack)) rb_raise(rb_eArgError, "empty Ori VM stack");
@@ -45,7 +70,7 @@ static VALUE execute(VALUE self, VALUE runtime, VALUE code, VALUE env, VALUE sit
     VALUE result, right, left;
     switch (op) {
     case OP_push: result = arg; break;
-    case OP_integer: result = rb_funcall(runtime, rb_intern("checked"), 1, arg); break;
+    case OP_integer: result = FIXNUM_P(arg) ? arg : rb_funcall(runtime, rb_intern("checked"), 1, arg); break;
     case OP_get: result = rb_funcall(env, rb_intern("get"), 1, arg); break;
     case OP_list_lit: result = take(stack, arg); break;
     case OP_tuple: result = rb_funcall(runtime, rb_intern("tuple"), 1, take(stack, arg)); break;
@@ -65,11 +90,18 @@ static VALUE execute(VALUE self, VALUE runtime, VALUE code, VALUE env, VALUE sit
       break;
     case OP_not: result = RTEST(pop(stack)) ? Qfalse : Qtrue; break;
     case OP_negate:
-      result = rb_funcall(runtime, rb_intern("checked"), 1, rb_funcall(pop(stack), rb_intern("-@"), 0));
+      left = pop(stack);
+      result = FIXNUM_P(left) ? LONG2NUM(-FIX2LONG(left)) :
+        rb_funcall(runtime, rb_intern("checked"), 1, rb_funcall(left, rb_intern("-@"), 0));
       break;
     case OP_binary:
       right = pop(stack);
-      result = rb_funcall(runtime, rb_intern("binary"), 4, arg, pop(stack), right, node);
+      left = pop(stack);
+      if (FIXNUM_P(left) && FIXNUM_P(right)) {
+        result = integer_binary(arg, FIX2LONG(left), FIX2LONG(right));
+        if (result != Qundef) break;
+      }
+      result = rb_funcall(runtime, rb_intern("binary"), 4, arg, left, right, node);
       break;
     case OP_call:
     case OP_pipe: {
@@ -131,6 +163,17 @@ static VALUE execute(VALUE self, VALUE runtime, VALUE code, VALUE env, VALUE sit
 }
 
 void ori_init_vm(VALUE native) {
+  sym_add = ID2SYM(rb_intern("+"));
+  sym_subtract = ID2SYM(rb_intern("-"));
+  sym_multiply = ID2SYM(rb_intern("*"));
+  sym_divide = ID2SYM(rb_intern("/"));
+  sym_remainder = ID2SYM(rb_intern("%"));
+  sym_equal = ID2SYM(rb_intern("=="));
+  sym_not_equal = ID2SYM(rb_intern("!="));
+  sym_less = ID2SYM(rb_intern("<"));
+  sym_less_equal = ID2SYM(rb_intern("<="));
+  sym_greater = ID2SYM(rb_intern(">"));
+  sym_greater_equal = ID2SYM(rb_intern(">="));
   VALUE codes = rb_hash_new();
 #define REGISTER(name) rb_hash_aset(codes, ID2SYM(rb_intern(#name)), INT2FIX(OP_##name));
   OPCODES(REGISTER)
