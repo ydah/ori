@@ -4,12 +4,28 @@ require "strscan"
 
 module Ori
   module PEG
+    # Resource limits. A parse that reaches one stops with an E090x diagnostic, and the rest of the
+    # input goes into an ERROR node. time is in seconds and off by default, so results do not depend
+    # on the speed of the machine.
+    Limits = Data.define(:steps, :memo, :depth, :events, :time) do
+      def self.for(bytes, **overrides)
+        new(steps: [1000 * bytes, 1_000_000].max, memo: [32 * bytes, 4096].max, depth: 10_000,
+            events: [8 * bytes, 4096].max, time: nil, **overrides)
+      end
+    end
+
     class Session
-      attr_reader :text, :diagnostics, :events
+      attr_reader :text, :diagnostics, :events, :steps
 
       # With tree: true the session also records events for the lossless syntax tree.
-      def initialize(ir, source, interp, trace = nil, tree: false)
+      # reference: true runs the Ruby machine instead of the C one.
+      def initialize(ir, source, interp, trace = nil, tree: false, limits: nil, reference: false)
         @events = tree ? [] : nil
+        @vm = reference ? ReferenceVM : Native
+        @limits = limits || Limits.for(source.text.bytesize)
+        @steps = 0
+        @depth = 0
+        @deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + @limits.time if @limits.time
         @ir = ir
         @source = source
         @interp = interp
@@ -27,7 +43,7 @@ module Ori
       # A failed parse runs again with automatic recovery, which leaves accepted input unchanged.
       def parse(name)
         match = attempt(name)
-        return match if @diagnostics.empty? || !@ir.recovers? || @recovering
+        return match if @diagnostics.empty? || !@ir.recovers? || @recovering || @stopped
         first = [match, @diagnostics, @events]
         @recovering = true
         @memo, @diagnostics, @layout, @farthest, @expected = {}, [], [], -1, []
@@ -39,7 +55,18 @@ module Ori
       end
 
       def attempt(name)
-        match = catch(:abort) { apply(name, skip(0), [], !!@ir.skip) }
+        stopped = true
+        match = catch(:limit) do
+          result = catch(:abort) { apply(name, skip(0), [], !!@ir.skip) }
+          stopped = false
+          result
+        rescue SystemStackError
+          limit!("E0903", "the parse nested too deeply", [@farthest, 0].max)
+        end
+        if stopped
+          @stopped = true
+          return nil
+        end
         if match
           stop = skip(match.last)
           return match if stop == @text.bytesize
@@ -53,6 +80,25 @@ module Ori
       end
 
       def apply(name, pos, args, skipping)
+        @depth += 1
+        limit!("E0903", "the parse nested more than #{@limits.depth} rules deep", pos) if @depth > @limits.depth
+        limit!("E0905", "the parse took more than #{@limits.time} seconds", pos) if @deadline && Process.clock_gettime(Process::CLOCK_MONOTONIC) > @deadline
+        enter(name, pos, args, skipping)
+      ensure
+        @depth -= 1
+      end
+
+      def charge(steps, pos)
+        @steps += steps
+        limit!("E0901", "the parse took more than #{@limits.steps} steps", pos) if @steps > @limits.steps
+      end
+
+      def limit!(code, message, pos)
+        @diagnostics << Diagnostic.new(code: code, message: message, loc: pos...pos, source: @source)
+        throw :limit
+      end
+
+      def enter(name, pos, args, skipping)
         @trace << "#{name} @#{pos}" if @trace
         return character(nil, pos) if name == "any"
         return pos == @text.bytesize ? [nil, pos] : expected(pos, "end of input") if name == "eof"
@@ -61,13 +107,14 @@ module Ori
         rule = @ir.rules.fetch(name)
         frame = IR::Frame.new(rule.params.zip(args).to_h, skipping && !rule.token, {})
         return run_rule(rule, pos, frame) { memoized(name, rule, pos, args, skipping, frame) } if rule.memo
-        run_rule(rule, pos, frame) { Native.peg_run(self, rule.body, pos, frame) }
+        run_rule(rule, pos, frame) { @vm.peg_run(self, rule.body, pos, frame) }
       end
 
       # A rule becomes a node of the syntax tree, and a token rule a single token.
       def run_rule(rule, pos, frame)
         return yield unless @events
         start = @events.size
+        limit!("E0904", "the parse recorded more than #{@limits.events} events", pos) if start > @limits.events
         @events << [:open, rule_name(rule)] unless rule.token
         match = yield
         if !match
@@ -100,7 +147,7 @@ module Ori
         emark = @events&.size
         loop do
           @memo[key] = [seed, errors, events]
-          candidate = Native.peg_run(self, rule.body, pos, frame)
+          candidate = @vm.peg_run(self, rule.body, pos, frame)
           added = @diagnostics.slice!(mark..)
           recorded = @events ? @events.slice!(emark..) : []
           break unless candidate && (!seed || candidate.last > seed.last)
@@ -110,6 +157,7 @@ module Ori
           break unless rule.recursive
         end
         @memo[key] = [seed, errors, events]
+        limit!("E0902", "the parse stored more than #{@limits.memo} memo entries", pos) if @memo.size > @limits.memo
         @diagnostics.concat(errors)
         @events&.concat(events) if seed
         seed
@@ -123,13 +171,13 @@ module Ori
         if name == "align"
           want = @layout.empty? ? 1 : @layout.last[0]
           return expected(pos, "a line at column #{want}") unless col == want
-          return Native.peg_run(self, arg.body, pos, frame)
+          return @vm.peg_run(self, arg.body, pos, frame)
         end
         outer = @layout.empty? ? indentation(pos) : @layout.last[0]
         return expected(pos, "indentation deeper than column #{outer}") unless col > outer
         @layout.push([col, pos])
         pushed = true
-        Native.peg_run(self, arg.body, pos, frame)
+        @vm.peg_run(self, arg.body, pos, frame)
       ensure
         @layout.pop if pushed
       end
@@ -175,7 +223,7 @@ module Ori
         probe do
           loop do
             mark = @events&.size
-            match = Native.peg_run(self, @ir.skip, pos, frame)
+            match = @vm.peg_run(self, @ir.skip, pos, frame)
             break unless match && match.last > pos
             pieces.concat(@events[mark..].select { _1.first == :token }) if @events
             pos = match.last
@@ -210,7 +258,7 @@ module Ori
       def reference(ref, pos, frame)
         name, arguments = ref
         if (arg = frame.args[name])
-          return Native.peg_run(self, arg.body, pos, IR::Frame.new(arg.args, frame.skip, {}))
+          return @vm.peg_run(self, arg.body, pos, IR::Frame.new(arg.args, frame.skip, {}))
         end
         args = arguments.map do |key, body|
           key ? frame.args.fetch(key) { IR::Argument.new(body, {}) } : IR::Argument.new(body, frame.args)
@@ -219,7 +267,7 @@ module Ori
       end
 
       def lookahead(body, pos, frame, positive)
-        match = probe { Native.peg_run(self, body, pos, frame) }
+        match = probe { @vm.peg_run(self, body, pos, frame) }
         !!match == positive ? [nil, pos] : expected(pos, positive ? "positive lookahead to match" : "negative lookahead to succeed")
       end
 
@@ -229,7 +277,7 @@ module Ori
 
       def recover(operand, pos, frame)
         body, label, args = operand
-        match = Native.peg_run(self, body, pos, frame)
+        match = @vm.peg_run(self, body, pos, frame)
         return match if match
         sync, message, fallback = args.size == 1 ? [nil, args.first, nil] : args
         error(pos, action(message, frame, pos, pos), recover: !!sync)
@@ -253,7 +301,7 @@ module Ori
 
       def auto_recover(operand, pos, frame, start)
         body, label, auto = operand
-        match = Native.peg_run(self, body, pos, frame)
+        match = @vm.peg_run(self, body, pos, frame)
         return match if match || !@recovering || @probing
         # One error for a run of missing elements at the same place
         unless @diagnostics.last&.loc&.begin == pos
@@ -283,7 +331,7 @@ module Ori
         loop do
           mark = @events&.size
           at = frame.skip ? skip(pos) : pos
-          match = at && Native.peg_run(self, body, at, frame)
+          match = at && @vm.peg_run(self, body, at, frame)
           if match
             error(at, "repetition consumed no input") if match.last <= at
             values << match.first
@@ -312,7 +360,7 @@ module Ori
 
       def resumes?(body, pos, frame)
         at = frame.skip ? skip(pos) : pos
-        match = at && Native.peg_run(self, body, at, frame)
+        match = at && @vm.peg_run(self, body, at, frame)
         match && match.last > at
       end
 

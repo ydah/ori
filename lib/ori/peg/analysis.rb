@@ -112,7 +112,14 @@ module Ori
           arguments.each { inspect_expression(_1, name, params) }
         when :peg_regex
           begin
-            @regexes[node] = Regexp.new(node[0].value)
+            regex = Regexp.new(node[0].value)
+            # ponytail: matching still runs on the host engine, which Regexp.linear_time? shows is not
+            # linear for every regular language (bounded repeats); the C runtime brings its own automaton.
+            if (feature = nonlinear_feature(node[0].value))
+              report("E0430", node, "#{feature} cannot be used in a grammar's regular expression; use &e or !e for lookahead")
+            else
+              @regexes[node] = regex
+            end
           rescue RegexpError => e
             report("E0430", node, "invalid regular expression: #{e.message}")
           end
@@ -137,6 +144,50 @@ module Ori
         when :peg_star, :peg_plus, :peg_opt, :peg_and, :peg_not
           inspect_expression(node[0], name, params, labels)
         end
+      end
+
+      # Regular expressions must run in time linear in the input, so the features that need
+      # backtracking are refused.
+      def nonlinear_feature(source)
+        chars = source.chars
+        depth = 0
+        quantified = false
+        i = 0
+        while i < chars.size
+          c = chars[i]
+          if c == "\\"
+            nxt = chars[i + 1]
+            return "a backreference" if depth.zero? && (nxt&.match?(/[1-9]/) || (nxt == "k" && %w[< '].include?(chars[i + 2])))
+            return "the anchor \\#{nxt}" if depth.zero? && %w[G K].include?(nxt)
+            quantified = false
+            i += 2
+            next
+          end
+          if depth.positive?
+            depth -= 1 if c == "]"
+            depth += 1 if c == "["
+          elsif c == "["
+            depth = 1
+            i += 1 if chars[i + 1] == "^"
+            i += 1 if chars[i + 1] == "]"
+          elsif c == "(" && chars[i + 1] == "?"
+            case chars[i + 2]
+            when "=", "!" then return "lookahead"
+            when ">" then return "an atomic group"
+            when "~" then return "the absent operator"
+            when "(" then return "a conditional"
+            when "<" then return "lookbehind" if %w[= !].include?(chars[i + 3])
+            end
+          elsif "*+?}".include?(c)
+            return "a possessive quantifier" if quantified && c == "+"
+            quantified = c != "?" || !quantified
+            i += 1
+            next
+          end
+          quantified = false
+          i += 1
+        end
+        nil
       end
 
       # PEG commits to the first alternative that matches, so a later alternative never runs when an

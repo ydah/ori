@@ -1,0 +1,39 @@
+{
+  "ruby": "4.0.10",
+  "platform": "arm64-darwin25",
+  "unit": "ms (median of 5)",
+  "results": {
+    "json": {
+      "bytes": 13390,
+      "steps": 443278,
+      "c_ms": 85.08,
+      "c_tree_ms": 107.56,
+      "ruby_ms": 165.04,
+      "ruby_tree_ms": 203.27
+    },
+    "toml": {
+      "bytes": 7580,
+      "steps": 310575,
+      "c_ms": 86.06,
+      "c_tree_ms": 101.6,
+      "ruby_ms": 131.54,
+      "ruby_tree_ms": 158.88
+    },
+    "indent": {
+      "bytes": 3600,
+      "steps": 42685,
+      "c_ms": 11.96,
+      "c_tree_ms": 16.46,
+      "ruby_ms": 17.58,
+      "ruby_tree_ms": 20.98
+    },
+    "mini": {
+      "bytes": 6403,
+      "steps": 384889,
+      "c_ms": 108.18,
+      "c_tree_ms": 138.12,
+      "ruby_ms": 177.48,
+      "ruby_tree_ms": 206.89
+    }
+  }
+}

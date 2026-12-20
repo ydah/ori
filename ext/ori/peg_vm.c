@@ -7,8 +7,11 @@ static void truncate_events(VALUE events, long len) {
   if (!NIL_P(events) && RARRAY_LEN(events) > len) rb_ary_resize(events, len);
 }
 
-/* Each byte indexes its operand at the same offset. A program returns [value, end] or nil. */
-static VALUE peg_run(VALUE native, VALUE run, VALUE program, VALUE start, VALUE outer) {
+static VALUE peg_run(VALUE native, VALUE run, VALUE program, VALUE start, VALUE outer);
+
+/* Each byte indexes its operand at the same offset. A program returns [value, end] or nil.
+   steps counts the instructions it dispatched. */
+static VALUE peg_exec(VALUE native, VALUE run, VALUE program, VALUE start, VALUE outer, long *steps) {
   if (ruby_stack_check()) rb_raise(rb_eSysStackError, "PEG nesting too deep");
   VALUE code = rb_funcall(program, rb_intern("code"), 0);
   VALUE operands = rb_funcall(program, rb_intern("operands"), 0);
@@ -31,6 +34,7 @@ static VALUE peg_run(VALUE native, VALUE run, VALUE program, VALUE start, VALUE 
   long next = -1, mark = 0;
   for (long pc = 0; pc < length; pc++) {
     char op = RSTRING_PTR(code)[pc];
+    (*steps)++;
     VALUE arg = rb_ary_entry(operands, pc);
     VALUE match = Qnil;
     switch (op) {
@@ -159,6 +163,14 @@ static VALUE peg_run(VALUE native, VALUE run, VALUE program, VALUE start, VALUE 
     pc = next - 1;
   }
   rb_raise(rb_eArgError, "unterminated PEG program");
+}
+
+/* The session charges the instructions to its step limit when each program returns. */
+static VALUE peg_run(VALUE native, VALUE run, VALUE program, VALUE start, VALUE outer) {
+  long steps = 0;
+  VALUE result = peg_exec(native, run, program, start, outer, &steps);
+  rb_funcall(run, rb_intern("charge"), 2, LONG2NUM(steps), NIL_P(result) ? start : rb_ary_entry(result, 1));
+  return result;
 }
 
 void ori_init_peg_vm(VALUE native) {

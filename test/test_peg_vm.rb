@@ -23,7 +23,7 @@ class TestPEGVM < Minitest::Test
   end
 
   def test_repetition_checks_progress_at_runtime
-    p = parser('re"(?=x)"*')
+    p = parser('re"\\b"*')
     assert_includes p.parse("x").fields.first.render, "repetition consumed no input"
   end
 
