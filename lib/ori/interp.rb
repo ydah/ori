@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "interp/compiler"
 require_relative "interp/patterns"
 require_relative "interp/stdlib"
 
@@ -34,6 +35,7 @@ module Ori
       end
 
       def child(vars) = Env.new(self, vars)
+      def variable(name, value) = Env.new(self, { name => value }, mutable: true)
 
       def get(name)
         return @vars[name] if @vars.key?(name)
@@ -64,6 +66,7 @@ module Ori
 
     def initialize(out: $stdout, source: nil, &snapshot)
       @out, @source, @snapshot = out, source, snapshot
+      @compiled = {}.compare_by_identity
       @globals = {}
       @root = Env.new(nil, @globals)
       @methods = {}
@@ -90,7 +93,9 @@ module Ori
     end
 
     def evaluate(node, bindings = {})
-      eval_node(node, @root.child(bindings))
+      # Only grammar actions run repeatedly. Do not retain one-off REPL expressions.
+      code = bindings.empty? ? Compiler.new.compile(node) : (@compiled[node] ||= Compiler.new.compile(node))
+      execute(code, @root.child(bindings))
     end
 
     def run_test(decl)
@@ -104,7 +109,7 @@ module Ori
       name = d[0]&.value
       case d.type
       when :fn_decl
-        fn = Closure.new(d[2].children.map { _1[0].value }, d[4], @root)
+        fn = Closure.new(d[2].children.map { _1[0].value }, Compiler.new.compile(d[4]), @root)
         if d[0].type == :method_name
           @methods[d[0].children.map(&:value)] = fn
         else
@@ -144,114 +149,66 @@ module Ori
       return f.fn.call(*args) { node } if f.is_a?(Builtin)
 
       env = f.env.child(f.params.zip(args).to_h)
-      catch(:return) { return eval_node(f.body, env) }.value
+      catch(:return) { return execute(f.body, env) }.value
     end
 
-    def invoke(n, env, args = [])
-      f = eval_node(n[0], env)
-      remaining = nil
-      n[1].children.each do |arg|
-        if arg.type == :named_arg
-          name = arg[0].value
-          raise RuntimeError, "named arguments are not supported" unless f.respond_to?(:params) && f.params
-          remaining ||= (args.size...f.params.size).to_a
-          i = remaining.delete(f.params.index(name))
-          raise RuntimeError, "unknown or duplicate argument `#{name}`" unless i
-          args[i] = eval_node(arg[1], env)
-        elsif remaining
-          i = remaining.shift or raise RuntimeError, "too many arguments"
-          args[i] = eval_node(arg, env)
+    def order_arguments(f, values, names)
+      raise RuntimeError, "named arguments are not supported" unless f.respond_to?(:params) && f.params
+      prefix = values.size - names.size
+      remaining = (prefix...f.params.size).to_a
+      ordered = values.take(prefix)
+      names.each_with_index do |name, i|
+        if name
+          slot = remaining.delete(f.params.index(name))
+          raise RuntimeError, "unknown or duplicate argument `#{name}`" unless slot
         else
-          args << eval_node(arg, env)
+          slot = remaining.shift or raise RuntimeError, "too many arguments"
         end
+        ordered[slot] = values[prefix + i]
       end
-      raise RuntimeError, "too few arguments" if remaining && !remaining.empty?
-      call(f, args, n)
+      raise RuntimeError, "too few arguments" unless remaining.empty?
+      ordered
     end
 
-    def eval_node(n, env)
-      case n.type
-      when :int then checked(n.value)
-      when :char then Char.new(n.value)
-      when :float, :bool, :string then n.value
-      when :interp then n.children.map { stringify(eval_node(_1, env)) }.join
-      when :ident, :const then env.get(n.value)
-      when :magic then env.get("@#{n.value}")
-      when :unit then nil
-      when :list_lit then n.children.map { eval_node(_1, env) }
-      when :tuple then Tuple.new(n.children.map { eval_node(_1, env) })
-      when :map_lit then n.children.to_h { |pair| [eval_node(pair[0], env), eval_node(pair[1], env)] }
-      when :index then index(eval_node(n[0], env), eval_node(n[1], env))
-      when :member then member(eval_node(n[0], env), n[1].value)
-      when :unary
-        return !eval_node(n[0], env) if n.op == :!
-        checked(-(n[0].type == :int ? n[0].value : eval_node(n[0], env)))
-      when :binary then binary(n, env)
-      when :call then invoke(n, env)
-      when :block then eval_block(n.children, env)
-      when :if
-        branch = eval_node(n[0], env) ? n[1] : n[2]
-        value = eval_node(branch, env) if branch
-        n[2] ? value : nil
-      when :match then eval_match(n, env)
-      when :lambda then Closure.new(n[0].children.map { _1[0].value }, n[2], env)
-      when :return then throw :return, ReturnSignal.new(n[0] && eval_node(n[0], env), n.loc)
-      when :try
-        result = eval_node(n[0], env)
-        unless result.is_a?(Variant) && %w[Ok Some Err None].include?(result.name)
-          raise RuntimeError, "`?` requires an Option or Result"
-        end
-        throw :return, ReturnSignal.new(result, n.loc) if %w[Err None].include?(result.name)
-        result.fields.first
-      when :break, :continue then throw n.type
-      when :assign
-        name = n[0].value
-        old = env.get(name) unless n.op == :"="
-        value = eval_node(n[1], env)
-        value = checked(old + value) if n.op == :"+="
-        value = checked(old - value) if n.op == :"-="
-        env.assign(name, value)
-        nil
-      when :while, :for then eval_loop(n, env)
-      else raise RuntimeError, "unsupported expression `#{n.type}`"
+    def tuple(values) = Tuple.new(values)
+    def interpolate(values) = values.map { stringify(_1) }.join
+    def closure(spec, env) = Closure.new(*spec, env)
+
+    def propagate(value, node)
+      unless value.is_a?(Variant) && %w[Ok Some Err None].include?(value.name)
+        raise RuntimeError, "`?` requires an Option or Result"
       end
+      return_from(value, node) if %w[Err None].include?(value.name)
+      value.fields.first
+    end
+
+    def return_from(value, node)
+      throw :return, ReturnSignal.new(value, node.loc)
+    end
+
+    def execute(code, env)
+      site = []
+      Native.execute(self, code, env, site)
     rescue RuntimeError => e
       raise if e.loc
-      raise RuntimeError.new(e.message, n.loc)
+      raise RuntimeError.new(e.message, site.first.loc)
     rescue ZeroDivisionError
-      raise RuntimeError.new("division by zero", n.loc)
+      raise RuntimeError.new("division by zero", site.first.loc)
     rescue ArgumentError, RangeError, TypeError => e
-      raise RuntimeError.new(e.message, n.loc)
+      raise RuntimeError.new(e.message, site.first.loc)
     end
 
-    def eval_block(stmts, env)
-      result = nil
-      stmts.each do |s|
-        case s.type
-        when :let
-          env = env.child(bind(s[0], eval_node(s[2], env)))
-          result = nil
-        when :var
-          env = Env.new(env, { s[0].value => eval_node(s[2], env) }, mutable: true)
-          result = nil
-        else
-          result = eval_node(s, env)
-        end
-      end
-      result
-    end
-
-    def eval_loop(n, env)
+    def iteration(code, env)
       catch(:break) do
-        if n.type == :while
-          while eval_node(n[0], env)
-            catch(:continue) { eval_node(n[1], env) }
-          end
-        else
-          each_item(eval_node(n[1], env)) do |item|
-            catch(:continue) { eval_node(n[2], env.child(bind(n[0], item))) }
-          end
-        end
+        catch(:continue) { execute(code, env) }
+        true
+      end
+    end
+
+    def for_loop(spec, env, value)
+      pattern, body = spec
+      each_item(value) do |item|
+        break unless iteration(body, env.child(bind(pattern, item)))
       end
       nil
     end
@@ -268,15 +225,9 @@ module Ori
       end
     end
 
-    def binary(n, env)
-      l = eval_node(n[0], env)
-      return l && eval_node(n[1], env) if n.op == :"&&"
-      return l || eval_node(n[1], env) if n.op == :"||"
-      return invoke(n[1], env, [l]) if n.op == :"|>" && n[1].type == :call
-
-      r = eval_node(n[1], env)
-      case n.op
-      when :+, :-, :*, :<, :<=, :>, :>= then checked(l.public_send(n.op, r))
+    def binary(op, l, r, n)
+      case op
+      when :+, :-, :*, :<, :<=, :>, :>= then checked(l.public_send(op, r))
       when :/ then l.is_a?(Integer) ? checked((l - l.remainder(r)).div(r)) : l / r
       when :% then l.remainder(r)
       when :== then l == r

@@ -4,14 +4,13 @@ module Ori
   class Interp
     private
 
-    def eval_match(n, env)
-      value = eval_node(n[0], env)
-      n[1].children.each do |arm|
-        bindings = match(arm[0], value)
+    def match_arms(arms, env, value)
+      arms.each do |pattern, guard, body|
+        bindings = match(pattern, value)
         next unless bindings
         local = env.child(bindings)
-        next if arm[1] && !eval_node(arm[1], local)
-        return eval_node(arm[2], local)
+        next if guard && !execute(guard, local)
+        return execute(body, local)
       end
       raise RuntimeError, "no pattern matches #{Interp.show(value)}"
     end

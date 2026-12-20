@@ -77,12 +77,14 @@ static VALUE token_spans(VALUE self, VALUE src) {
 }
 
 void ori_init_peg_vm(VALUE native);
+void ori_init_vm(VALUE native);
 
 RUBY_FUNC_EXPORTED void Init_ori_ext(void) {
   VALUE mOri = rb_define_module("Ori");
   VALUE mAST = rb_define_module_under(mOri, "AST");
   VALUE mNative = rb_define_module_under(mOri, "Native");
   ori_init_peg_vm(mNative);
+  ori_init_vm(mNative);
   cNode = rb_const_get(mAST, rb_intern("Node"));
   rb_gc_register_mark_object(cNode);
   id_new = rb_intern("new");
