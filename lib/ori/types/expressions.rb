@@ -21,7 +21,10 @@ module Ori
           key = n.type == :magic ? "@#{n.value}" : n.value
           t = lookup(key)&.type
           return undefined(n) unless t
-          t.is_a?(Scheme) ? t.instantiate : t
+          return t unless t.is_a?(Scheme)
+          fresh = t.params.to_h { [_1.resolve, Variable.new] }
+          t.params.each { |p| (traits = @bounds[p]) && @pending_bounds << [n, fresh[p.resolve], traits] }
+          t.type.resolve.substitute(fresh)
         when :member then member(n)
         when :index
           target = infer(n[0])

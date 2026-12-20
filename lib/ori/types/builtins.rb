@@ -63,7 +63,7 @@ module Ori
           unify(node, sig.args.first, t)
           return sig.with(args: sig.args.drop(1), labels: sig.labels.drop(1))
         end
-        builtin_members(t, count)[name] || error(node[1], "#{t} has no member `#{name}`", "E0201")
+        builtin_members(t, count)[name] || trait_member(t, name) || error(node[1], "#{t} has no member `#{name}`", "E0201")
       end
 
       public

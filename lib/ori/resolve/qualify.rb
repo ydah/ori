@@ -85,6 +85,10 @@ module Ori
             [rewrite(a, names), rewrite(b, names)]
           end
         when :method_name then [rewrite(a, names), b]
+        # Method and attribute names belong to their type, not to the module.
+        when :impl_decl then [rewrite(a, names), rewrite(b, names), c.with(children: c.children.map { keep_name(_1, names) }.freeze)]
+        when :trait_decl then [rewrite(a, names), b, c.with(children: c.children.map { keep_name(_1, names) }.freeze)]
+        when :attr_decl then [rewrite(a, names), b, rewrite(c, names), rewrite(d, names)]
         when :named_arg, :field_decl, :variant_field, :param, :pat_field, :peg_label
           [a, rewrite(b, names)]
         when :rule_decl
@@ -96,6 +100,11 @@ module Ori
         else node.children.map { rewrite(_1, names) }
         end
         node.with(children: children.freeze)
+      end
+
+      def keep_name(fn, names)
+        rewritten = rewrite(fn, names)
+        rewritten.with(children: [rewritten[0].with(value: fn[0].value), *rewritten.children.drop(1)].freeze)
       end
     end
   end

@@ -48,7 +48,13 @@ module Ori
           enums = @ast ? generate(items) : []
           items = items.map { |r| r.type == :rule_decl && @types&.key?(r[2].value) ? typed(r) : r }
           grammar = @decl.with(children: [@decl[0], @decl[1].with(children: items.freeze), @decl[2]].freeze)
-          enums.map { @public ? GIR.node(:pub, [_1], _1.loc) : _1 } + [GIR.rewrap(top, grammar)]
+          # Syntax tree types compare, hash and print by structure (design 10.6).
+          derive = GIR.node(:attribute, [GIR.ident("derive", @decl.loc, :magic),
+                                         GIR.node(:list, %w[Eq Hash Show].map { GIR.ident(_1, @decl.loc, :const) }, @decl.loc)], @decl.loc)
+          enums.map do |enum|
+            enum = GIR.node(:pub, [enum], enum.loc) if @public
+            GIR.node(:attributed, [GIR.node(:list, [derive], enum.loc), enum], enum.loc)
+          end + [GIR.rewrap(top, grammar)]
         end
 
         private

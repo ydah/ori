@@ -5,6 +5,7 @@ require_relative "expressions"
 require_relative "builtins"
 require_relative "patterns"
 require_relative "grammar"
+require_relative "traits"
 
 module Ori
   module Types
@@ -14,6 +15,7 @@ module Ori
       include Builtins
       include Patterns
       include Grammar
+      include Traits
 
       ARITY = { "List" => 1, "Map" => 2, "Result" => 2, "Option" => 1, "Parser" => 1, "SyntaxTree" => 1,
                 **%w[Int Float Bool Char String Span Source Diagnostic ParseError Syntax].to_h { [_1, 0] } }.freeze
@@ -31,10 +33,14 @@ module Ori
         @grammars = {}
         @loop_depth = 0
         @params = {}
+        @impl_bodies = []
+        @decl_attributes = {}.compare_by_identity
         builtins
+        builtin_traits
       end
 
       def check(ast)
+        ast.children.each { @decl_attributes[_1.decl] = _1.attributes }
         decls = ast.children.map(&:decl)
         dependencies, entry = decls.partition { _1.loc.is_a?(Source::Location) }
         check_declarations(dependencies) unless dependencies.empty?
@@ -65,17 +71,24 @@ module Ori
           when :struct_decl, :enum_decl then data_type(d)
           when :type_decl then annotation(d[2], parameters(d))
           when :grammar_decl then declare_grammar(d)
+          when :trait_decl then declare_trait(d)
           end
         end
+        decls.each { derive(_1, @decl_attributes.fetch(_1, [])) if %i[struct_decl enum_decl].include?(_1.type) }
         decls.each { declare_fn(_1) if _1.type == :fn_decl }
+        decls.each { declare_impl(_1) if _1.type == :impl_decl }
         decls.each { infer(_1) if _1.type == :let }
         decls.each { check_grammar(_1) if _1.type == :grammar_decl }
         decls.each do |d|
           case d.type
           when :fn_decl then check_fn(d)
           when :test_decl then function(:test) { infer(d[1]) }
+          when :trait_decl then check_trait_defaults(d)
           end
         end
+        @impl_bodies.each { check_impl(_1) }
+        @impl_bodies.clear
+        check_bounds
       end
 
       def items(node) = node&.children || []
@@ -162,6 +175,7 @@ module Ori
 
       def declare_fn(d)
         vars = parameters(d)
+        bounded_parameters(d, vars)
         method = d[0].type == :method_name
         receiver = d[0][0].value if method
         undefined(d[0][0]) if method && !@arities.key?(receiver)

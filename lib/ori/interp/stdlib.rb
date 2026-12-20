@@ -77,7 +77,11 @@ module Ori
         return v.fields[field]
       end
       if !@methods.empty? && (fn = @methods[[type_name(v), name]])
+        return builtin { |*args| fn.fn.call(v, *args) } if fn.is_a?(Builtin)
         return Closure.new(fn.params.drop(1), fn.body, fn.env.child(fn.params.first => v))
+      end
+      if (fn = STRUCTURAL[name]) && !v.is_a?(Namespace) && STRUCTURAL_TYPES.include?(type_name(v))
+        return builtin { |*args| fn.fn.call(v, *args) }
       end
       case v
       when Namespace then return v.members.fetch(name) { raise RuntimeError, "undefined name `#{name}`" }

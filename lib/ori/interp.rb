@@ -28,6 +28,14 @@ module Ori
     Closure = Data.define(:params, :body, :env)
     Builtin = Data.define(:params, :fn)
 
+    # The methods of Eq, Hash and Show that every built-in type has and @derive gives
+    STRUCTURAL = {
+      "eq" => Builtin.new(nil, ->(a, b) { a == b }),
+      "hash" => Builtin.new(nil, ->(a) { a.hash & ((1 << 62) - 1) }),
+      "show" => Builtin.new(nil, ->(a) { Interp.show(a) })
+    }.freeze
+    STRUCTURAL_TYPES = %w[Int Float Bool Char String List Map Span Option Result].freeze
+
     # Each binding captures its enclosing environment at definition time. Only var bindings share updates.
     class Env
       def initialize(parent = nil, vars = {}, mutable: false)
@@ -72,6 +80,7 @@ module Ori
       @methods = {}
       @owners = {}
       @fields = {}
+      @trait_defaults = {}
       install_builtins
     end
 
@@ -79,6 +88,8 @@ module Ori
       @attributes = ast.children.to_h { [_1.decl, _1.attributes] }.compare_by_identity
       decls = ast.children.map(&:decl)
       lets, others = decls.partition { _1.type == :let }
+      traits, others = others.partition { _1.type == :trait_decl }
+      traits.each { declare(_1) }
       others.each { declare(_1) }
       lets.each { |n| @globals.merge!(bind(n[0], evaluate(n[2]))) }
       self
@@ -116,9 +127,18 @@ module Ori
         else
           @globals[name] = fn
         end
+      when :trait_decl
+        @trait_defaults[name] = d[2].children.select { _1.type == :fn_decl }.to_h { [_1[0].value, method_closure(_1)] }
+      when :impl_decl
+        target = (d[1].type == :type_app ? d[1][0] : d[1])[0].value
+        trait = (d[0].type == :type_app ? d[0][0] : d[0])[0].value
+        given = d[2].children.to_h { [_1[0].value, method_closure(_1)] }
+        @trait_defaults.fetch(trait, {}).merge(given).each { |method, fn| @methods[[target, method]] = fn }
       when :struct_decl
+        derive(d)
         constructor(name, name, d[2].children.map { _1[0].value })
       when :enum_decl
+        derive(d)
         members = d[2].children.to_h do |v|
           ctor = v[0].value
           constructor(name, ctor, v[1] ? v[1].children.map { _1[0]&.value } : [], variant: true)
@@ -127,6 +147,19 @@ module Ori
         @globals[name] ||= Namespace.new(members)
       when :grammar_decl
         @globals[name] = PEG::Grammar.new(d, @source, self, attributes: @attributes&.fetch(d, []) || [])
+      end
+    end
+
+    def method_closure(d) = Closure.new(d[2].children.map { _1[0].value }, Compiler.new.compile(d[4]), @root)
+
+    # @derive(Eq, Hash, Show) gives a type the structural eq, hash and show.
+    def derive(d)
+      (@attributes&.fetch(d, []) || []).each do |attr|
+        next unless attr[0].value == "derive"
+        attr[1].children.each do |arg|
+          method = { "Eq" => "eq", "Hash" => "hash", "Show" => "show" }[arg.value]
+          @methods[[d[0].value, method]] = STRUCTURAL.fetch(method) if method
+        end
       end
     end
 
@@ -248,6 +281,11 @@ module Ori
       value
     end
 
-    def stringify(v) = v.is_a?(String) ? v : Interp.show(v)
+    # A type's own Show is how it appears in strings.
+    def stringify(v)
+      return v if v.is_a?(String)
+      fn = @methods[[type_name(v), "show"]] if v.is_a?(Variant)
+      fn.is_a?(Closure) ? call(member(v, "show"), []) : Interp.show(v)
+    end
   end
 end

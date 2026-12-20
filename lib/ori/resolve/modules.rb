@@ -41,7 +41,7 @@ module Ori
             import(decl, result.source, names)
             next
           end
-          next if prefix && decl.type == :test_decl
+          next if prefix && %i[test_decl prop_decl].include?(decl.type)
           body << node
           declared(decl).each do |name|
             qualified = prefix ? "#{prefix}::#{name}" : name
@@ -49,7 +49,7 @@ module Ori
               @errors << Diagnostic.new("E0202", "`#{name}` is already defined", decl.loc, result.source)
             end
             names[name] = qualified
-            @types[qualified] = true if %i[enum_decl struct_decl type_decl].include?(decl.type) && name == decl[0].value
+            @types[qualified] = true if %i[enum_decl struct_decl type_decl trait_decl].include?(decl.type) && name == decl[0].value
             exports[name] = qualified if node.public?
           end
         end
@@ -66,7 +66,7 @@ module Ori
         when :enum_decl then [decl[0].value] + decl[2].children.map { _1[0].value }
         when :let then Qualify.bindings(decl[0])
         when :fn_decl then decl[0].type == :method_name ? [] : [decl[0].value]
-        when :test_decl then []
+        when :test_decl, :prop_decl, :impl_decl, :attr_decl then []
         else [decl[0].value]
         end
       end
