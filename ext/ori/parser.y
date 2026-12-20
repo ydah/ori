@@ -192,7 +192,7 @@ fn_name
     : LIDENT                        { $$ = $1; }
     | UIDENT DOT LIDENT             { $$ = N2(METHOD_NAME, @$, $1, $3); }
     ;
-type_params : LBRACKET seq1(COMMA, UIDENT) RBRACKET   { $$ = $2; } ;
+type_params : LBRACKET seq1(COMMA, UIDENT) COMMA? RBRACKET   { $$ = $2; } ;
 param
     : LIDENT                        { $$ = N2(PARAM, @$, $1, NULL); }
     | LIDENT COLON type               { $$ = N2(PARAM, @$, $1, $3); }
@@ -229,7 +229,7 @@ let_decl
 /* ---- Types ---- */
 type
     : type_path                                  { $$ = $1; }
-    | type_path LBRACKET seq1(COMMA, type) RBRACKET          { $$ = N2(TYPE_APP, @$, $1, $3); }
+    | type_path LBRACKET seq1(COMMA, type) COMMA? RBRACKET          { $$ = N2(TYPE_APP, @$, $1, $3); }
     | KW_FN LPAREN seq0(COMMA, type) RPAREN ARROW type   { $$ = N2(TYPE_FN, @$, $3, $6); }
     | LPAREN seq0(COMMA, type) RPAREN                    { $$ = N1(TYPE_TUPLE, @$, $2); }
     ;
@@ -397,7 +397,7 @@ attribute
     : AT_IDENT                                  { $$ = N2(ATTRIBUTE, @$, $1, NULL); }
     | AT_IDENT LPAREN seq0(COMMA, expr) RPAREN          { $$ = N2(ATTRIBUTE, @$, $1, $3); }
     ;
-rule_params : LBRACKET seq1(COMMA, LIDENT) RBRACKET         { $$ = $2; } ;
+rule_params : LBRACKET seq1(COMMA, LIDENT) COMMA? RBRACKET         { $$ = $2; } ;
 rule_type   : COLON type                          { $$ = $2; } ;
 
 peg_choice
@@ -442,7 +442,7 @@ peg_primary
     | CHAR DOTDOT CHAR                  { $$ = N2(PEG_RANGE, @$, $1, $3); }
     | REGEX                             { $$ = N1(PEG_REGEX, @$, $1); }
     | LIDENT                            { $$ = N2(PEG_REF, @$, $1, NULL); }
-    | LIDENT LBRACKET seq1(COMMA, peg_choice) RBRACKET   { $$ = N2(PEG_REF, @$, $1, $3); }
+    | LIDENT LBRACKET seq1(COMMA, peg_choice) COMMA? RBRACKET   { $$ = N2(PEG_REF, @$, $1, $3); }
     | LPAREN peg_choice RPAREN                { $$ = $2; }
     | LPAREN RPAREN                           { $$ = N0(PEG_EMPTY, @$); }
     | CARET                               { $$ = N0(PEG_CUT, @$); }

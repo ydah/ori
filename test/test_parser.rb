@@ -36,6 +36,17 @@ class TestParser < Minitest::Test
     end
   end
 
+  def test_trailing_commas_in_type_and_rule_arguments
+    result = Ori::Parser.parse(<<~ORI)
+      type Rows[T,] = List[T,]
+      grammar G {
+        rule wrap[x,] = x
+        pub rule a = wrap["a",]
+      }
+    ORI
+    assert result.success?, result.diagnostics.map(&:render).join
+  end
+
   def test_precedence
     ast = Ori::Parser.parse("fn f() { 1 + 2 * 3 - 4 }").ast
     expr = ast[0][4][0]
