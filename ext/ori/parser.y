@@ -1,7 +1,3 @@
-/*
- * parser.y -- Ori grammar for Lrama 0.8.0
- *   cd ext/ori && lrama -W -e --header=parser.h -o parser.c parser.y
- */
 %{
 #include <stdio.h>
 #include <stdlib.h>

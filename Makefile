@@ -1,5 +1,5 @@
 # Build and test the standalone C parser. Use rake compile for the Ruby extension.
-LRAMA   ?= lrama
+LRAMA   ?= bundle exec lrama
 CC      ?= cc
 CFLAGS  ?= -std=c11 -Wall -Wextra -Wno-unused-parameter -g -O1
 SRC_DIR := ext/ori
@@ -19,6 +19,7 @@ $(SRC_DIR)/parser.c $(SRC_DIR)/parser.h: $(SRC_DIR)/parser.y
 parser: $(SRC_DIR)/parser.c
 
 check: $(BUILD)/ori_parse
+	$(LRAMA) interpret --assert $(SRC_DIR)/parser.y test/fixtures/sentences.txt
 	$(BUILD)/ori_parse --tokens test/fixtures/newlines.ori > $(BUILD)/newlines.tsv
 	cut -f1,2 $(BUILD)/newlines.tsv | diff -u test/snapshots/newlines.tokens -
 

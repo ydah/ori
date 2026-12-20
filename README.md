@@ -5,7 +5,7 @@ You can build syntax trees from a grammar, process them with pattern matching, a
 
 ## Build and run Ori
 
-You need Ruby 3.3 or later, Bundler, a C11 compiler, and Make.
+You need Ruby 3.3 or later, Bundler, Git, a C11 compiler, and Make.
 Run these commands from the repository root.
 
 ```console
@@ -84,10 +84,13 @@ exe/ori test --update-snapshots test/fixtures/ok/calc_grammar.ori
 Ori's C extension uses the parser that Lrama generates from [parser.y](ext/ori/parser.y).
 Ruby implements the type checker, the interpreter, and the PEG runtime that executes user-defined grammars.
 
+Ori uses the [master branch of ruby/lrama](https://github.com/ruby/lrama/tree/master).
+To update Lrama locally, run `bundle update lrama --conservative` and regenerate the parser with `bundle exec rake -B parser`.
+
 | Command | What to check |
 | --- | --- |
 | `bundle exec rake parser compile test` | Grammar conflicts, the C extension build, and the full test suite |
-| `bundle exec make check` | Lexer tokens and newline positions |
+| `bundle exec make check` | Grammar acceptance and rejection, lexer tokens, and newline positions |
 | `bundle exec make asan && N=500 ruby tools/fuzz.rb` | Parser checks with AddressSanitizer and UBSan |
 | `bundle exec rake diagram` | The syntax diagram in `tmp/grammar.html` |
 | `bundle exec rake build` | The gem in `pkg/`. It includes the generated C sources, so installation does not require Lrama. |
