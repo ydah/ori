@@ -16,6 +16,7 @@ module Ori
 
     class Session
       attr_reader :text, :diagnostics, :events, :steps, :reused
+      attr_writer :holes
 
       # The memo table of the first attempt, which an edit can carry into the next parse
       def memo = @first_memo || @memo
@@ -92,9 +93,9 @@ module Ori
         @depth += 1
         limit!("E0903", "the parse nested more than #{@limits.depth} rules deep", pos) if @depth > @limits.depth
         limit!("E0905", "the parse took more than #{@limits.time} seconds", pos) if @deadline && Process.clock_gettime(Process::CLOCK_MONOTONIC) > @deadline
-        return enter(name, pos, args, skipping) unless @trace
+        return enter(name, pos, args, skipping) || (@holes && hole(name, pos)) unless @trace
         @trace << { event: "enter", rule: name, pos: pos, depth: @depth }
-        match = enter(name, pos, args, skipping)
+        match = enter(name, pos, args, skipping) || (@holes && hole(name, pos))
         @trace << { event: match ? "match" : "fail", rule: name, pos: pos, end: match&.last, depth: @depth }.compact
         match
       ensure
@@ -109,6 +110,16 @@ module Ori
       def limit!(code, message, pos)
         @diagnostics << Diagnostic.new(code: code, message: message, loc: pos...pos, source: @source)
         throw :limit
+      end
+
+      # In a quote, a call of a rule that fails at a hole marker reads the hole instead.
+      def hole(name, pos)
+        rule = @ir.rules[name]
+        return unless rule && !rule.token && @text.byteslice(pos, 3) == Interp::HOLE_OPEN
+        close = @text.byteindex(Interp::HOLE_CLOSE, pos) or return
+        index = @text.byteslice((pos + 3)...close).to_i
+        stop = close + Interp::HOLE_CLOSE.bytesize
+        [Interp::Hole.new(index), @ir.skip ? skip_trivia(stop) : stop]
       end
 
       def enter(name, pos, args, skipping)

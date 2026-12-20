@@ -35,6 +35,8 @@ module Ori
           nil
         end,
         "String" => Namespace.new({ "from_code" => builtin { |c| c.chr(Encoding::UTF_8) } }),
+        "Strategy" => Namespace.new(%w[BottomUp TopDown Innermost Once].to_h { [_1, Variant.new("Strategy::#{_1}", [])] }),
+        "\0quote" => builtin { |node, *values| quote_value(node, values) },
         "Float" => Namespace.new({ "nan" => builtin { Float::NAN }, "infinity" => builtin { Float::INFINITY } }),
         "Source" => builtin("path", "text") { |path, text| Source.new(text, path: path) },
         "Span" => builtin("start", "end") do |a, b|
@@ -122,6 +124,8 @@ module Ori
         when "render" then return builtin { v.render }
         end
       when PEG::Grammar then return v.parser(name)
+      when Rewriter
+        return builtin("value", "strategy") { |value, strategy| rewrite(v, value, strategy) } if name == "apply"
       when PEG::Parser, LR::Parser
         if %w[parse parse_source parse_partial parse_tree trace].include?(name)
           return builtin { |src| v.public_send(name, src) }

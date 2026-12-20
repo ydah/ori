@@ -51,6 +51,7 @@ module Ori
           return call(n[1], [lhs]) if n.op == :"|>"
           binary(n, n.op, lhs, infer(n[1]))
         when :call then call(n)
+        when :quote_rule, :quote_lit then quote_expression(n)
         when :try then propagate(n)
         when :lambda then lambda_type(n, expected)
         when :if

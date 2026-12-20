@@ -44,6 +44,7 @@ module Ori
         values = v.take(rest) + [v.slice(rest, size)] + v.drop(rest + size)
         match_fields(p.children, values)
       when :pat_rest then p[0] ? { p[0].value => v } : {}
+      when :quote_rule, :pat_quote then match_quote(p, v)
       when :pat_ctor
         return unless v.is_a?(Variant)
         path = p[0].children

@@ -68,6 +68,13 @@ module Ori
             emit(:binary, n, n.op)
           end
         when :call then invocation(n, :call)
+        when :quote_rule, :quote_lit
+          lit = n.type == :quote_rule ? n[1] : n
+          emit(:get, n, "\0quote")
+          emit(:push, n, n)
+          holes = lit.children.select.with_index { |_, i| i.odd? }
+          holes.each { expression(_1) }
+          emit(:call, n, holes.size + 1)
         when :block
           local = n.children.any? { |s| s.type == :let || s.type == :var }
           emit(:enter, n) if local

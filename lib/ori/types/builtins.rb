@@ -81,6 +81,7 @@ module Ori
         x = Variable.new
         case t.name
         when "StringType" then { "from_code" => fn(INT, STRING) }
+        when "Rewrite" then { "apply" => fn(a, type("Strategy"), a, labels: %w[value strategy]) }
         when "FloatType" then { "nan" => fn(FLOAT), "infinity" => fn(FLOAT) }
         when "String"
           radix = count == 1 ? [INT] : []

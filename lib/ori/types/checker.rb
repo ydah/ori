@@ -6,6 +6,7 @@ require_relative "builtins"
 require_relative "patterns"
 require_relative "grammar"
 require_relative "traits"
+require_relative "quotes"
 
 module Ori
   module Types
@@ -16,9 +17,10 @@ module Ori
       include Patterns
       include Grammar
       include Traits
+      include Quotes
 
-      ARITY = { "List" => 1, "Map" => 2, "Result" => 2, "Option" => 1, "Parser" => 1, "SyntaxTree" => 1,
-                **%w[Int Float Bool Char String Span Source Diagnostic ParseError Syntax].to_h { [_1, 0] } }.freeze
+      ARITY = { "List" => 1, "Map" => 2, "Result" => 2, "Option" => 1, "Parser" => 1, "SyntaxTree" => 1, "Rewrite" => 1,
+                **%w[Int Float Bool Char String Span Source Diagnostic ParseError Syntax Strategy].to_h { [_1, 0] } }.freeze
 
       def initialize(source)
         @source = source
@@ -38,6 +40,7 @@ module Ori
         @decl_attributes = {}.compare_by_identity
         builtins
         builtin_traits
+        builtin_rewriting
       end
 
       def check(ast)
@@ -77,6 +80,7 @@ module Ori
         end
         decls.each { derive(_1, @decl_attributes.fetch(_1, [])) if %i[struct_decl enum_decl].include?(_1.type) }
         decls.each { declare_fn(_1) if _1.type == :fn_decl }
+        decls.each { declare_rewrite(_1) if _1.type == :rewrite_decl }
         decls.each { declare_impl(_1) if _1.type == :impl_decl }
         decls.each { declare_attr(_1) if _1.type == :attr_decl }
         decls.each { infer(_1) if _1.type == :let }
@@ -87,6 +91,7 @@ module Ori
           when :test_decl then function(:test) { infer(d[1]) }
           when :trait_decl then check_trait_defaults(d)
           when :attr_decl then check_attr(d)
+          when :rewrite_decl then check_rewrite(d)
           end
         end
         @impl_bodies.each { check_impl(_1) }

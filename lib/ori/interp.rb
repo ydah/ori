@@ -3,6 +3,7 @@
 require_relative "interp/compiler"
 require_relative "interp/patterns"
 require_relative "interp/stdlib"
+require_relative "interp/quotes"
 
 module Ori
   class Interp
@@ -84,6 +85,9 @@ module Ori
       @attrs = {}
       @attr_cache = {}.compare_by_identity
       @parents = ObjectSpace::WeakMap.new
+      @quote_templates = {}.compare_by_identity
+      @quote_types = {}.compare_by_identity
+      @rewrite_limit = REWRITE_LIMIT
       install_builtins
     end
 
@@ -137,6 +141,7 @@ module Ori
         trait = (d[0].type == :type_app ? d[0][0] : d[0])[0].value
         given = d[2].children.to_h { [_1[0].value, method_closure(_1)] }
         @trait_defaults.fetch(trait, {}).merge(given).each { |method, fn| @methods[[target, method]] = fn }
+      when :rewrite_decl then declare_rewrite(d)
       when :attr_decl
         @attrs[[name, d[1].value]] = Compiler.new.compile(d[3])
         @track_parents = true unless name == "Syntax"

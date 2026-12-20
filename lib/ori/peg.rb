@@ -40,6 +40,15 @@ module Ori
 
       def ir = @ir ||= IR.new(@analysis)
 
+      # A parser for quotes, which may use any rule without parameters
+      def quote_parser(name)
+        rule = @analysis.rules[name]
+        raise Interp::RuntimeError, "expected a rule named `#{name}` with no parameters" unless rule && !rule[3]
+        error = @diagnostics.find { _1.severity == :error }
+        raise Interp::RuntimeError, error.message if error
+        Parser.new(ir, name, @interp)
+      end
+
       def parser(name)
         rule = @analysis.rules[name]
         raise Interp::RuntimeError, "expected a public rule named `#{name}` with no parameters" unless rule && rule[1] && !rule[3]
@@ -96,6 +105,16 @@ module Ori
       def configure(**options) = Parser.new(ir, name, interp, self.options.merge(options))
 
       def parse(text) = parse_source(Source.new(text))
+
+      # The tree of a quasi-quote's text, where each hole marker became an Interp::Hole
+      def parse_quote(text)
+        session = session(Source.new(text))
+        session.holes = true
+        value = session.parse(name)
+        error = session.diagnostics.first
+        raise Interp::RuntimeError, "the quote does not parse as rule `#{name}`: #{error.message}" if error
+        value.first
+      end
 
       def session(source, *trace, tree: false, memo: nil)
         limits = Limits.for(source.text.bytesize, **options.fetch(:limits, {}))

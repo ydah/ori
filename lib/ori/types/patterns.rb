@@ -16,11 +16,13 @@ module Ori
         output = NEVER
         items(n[1]).each do |arm|
           scope do
+            @quoted = false
             pat = bind_pattern(arm[0], target)
             if !witness(matrix, [pat], [target])
               error(arm[0], "unreachable match arm", "W0301")
             end
-            arm[1] ? infer(arm[1], BOOL) : matrix << [pat]
+            # A quote matches only some trees of its type, like a guarded arm.
+            arm[1] ? infer(arm[1], BOOL) : (matrix << [pat] unless @quoted)
             output = unify(arm[2], output, infer(arm[2]))
           end
         end
@@ -90,6 +92,7 @@ module Ori
           end
           tail
         when :pat_ctor then constructor_pattern(n, t, bindings)
+        when :quote_rule, :pat_quote then quote_pattern(n, t, bindings)
         end
       end
 
