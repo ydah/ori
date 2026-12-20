@@ -59,6 +59,23 @@ static VALUE native_parse(VALUE self, VALUE src) {
   return rb_ary_new_from_args(2, ast, diags);
 }
 
+static VALUE token_spans(VALUE self, VALUE src) {
+  src = rb_str_export_to_enc(StringValue(src), rb_utf8_encoding());
+  VALUE spans = rb_ary_new();
+  ori_parser p;
+  ori_parser_init(&p, RSTRING_PTR(src), (int)RSTRING_LEN(src));
+  YYSTYPE value;
+  YYLTYPE loc;
+  int token;
+  while ((token = yylex(&value, &loc, &p)) != END_OF_INPUT) {
+    if (token != NL)
+      rb_ary_push(spans, rb_range_new(INT2NUM(loc.start), INT2NUM(loc.end), 1));
+  }
+  ori_parser_free(&p);
+  RB_GC_GUARD(src);
+  return spans;
+}
+
 RUBY_FUNC_EXPORTED void Init_ori_ext(void) {
   VALUE mOri = rb_define_module("Ori");
   VALUE mAST = rb_define_module_under(mOri, "AST");
@@ -70,5 +87,6 @@ RUBY_FUNC_EXPORTED void Init_ori_ext(void) {
     kind_syms[k] = ID2SYM(rb_intern(ori_kind_name((ori_kind)k)));
   }
   rb_define_module_function(mNative, "parse", native_parse, 1);
+  rb_define_module_function(mNative, "token_spans", token_spans, 1);
   rb_define_const(mNative, "LRAMA_GENERATED", Qtrue);
 }

@@ -42,6 +42,40 @@ class TestCLI < Minitest::Test
     end
   end
 
+  def test_format_file_and_check
+    original = "fn  main(){print(1+2)}"
+    expected = "fn main() { print(1 + 2) }\n"
+    assert_equal [0, expected, ""], cli("fmt", "-", input: original)
+    file(original) do |path|
+      File.chmod(0o640, path)
+      assert_equal 1, cli("fmt", "--check", path).first
+      assert_equal original, File.read(path)
+      assert_equal [0, "", ""], cli("fmt", path)
+      assert_equal expected, File.read(path)
+      assert_equal 0o640, File.stat(path).mode & 0o777
+      assert_equal [0, "", ""], cli("fmt", "--check", path)
+    end
+  end
+
+  def test_format_preserves_invalid_input
+    file("fn main( {") do |path|
+      status, out, err = cli("fmt", path)
+      assert_equal [1, ""], [status, out]
+      assert_includes err, "E0100"
+      assert_equal "fn main( {", File.read(path)
+    end
+  end
+
+  def test_format_does_not_replace_links
+    file("fn main(){}") do |path|
+      link = "#{path}.link"
+      File.symlink(path, link)
+      assert_equal 1, cli("fmt", link).first
+      assert File.symlink?(link)
+      assert_equal "fn main(){}", File.read(path)
+    end
+  end
+
   def test_test_blocks_continue_and_quote_assertion
     file(<<~ORI) do |path|
       test "false" { assert(1 + 1 == 3) }

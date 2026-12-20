@@ -12,6 +12,7 @@ module Ori
         run FILE                       Run the main function
         parse FILE                     Print the syntax tree as an S-expression
         check FILE                     Check names, types, and grammars
+        fmt [--check] FILE             Format a file (use - for stdin and stdout)
         test [--update-snapshots] FILE Run tests in declaration order
         repl [FILE]                    Try expressions and grammars interactively
         lsp                            Start the language server over stdin and stdout
@@ -22,6 +23,11 @@ module Ori
       if cmd == "lsp" && args.empty?
         require_relative "lsp"
         return LSP.new.run
+      end
+      if cmd == "fmt"
+        check = args.first == "--check"
+        args.shift if check
+        return format_file(args.first, check) if args.one?
       end
       update = args.delete("--update-snapshots") if cmd == "test"
       return REPL.new.run(args.first) if cmd == "repl" && args.size <= 1
@@ -50,6 +56,37 @@ module Ori
       1
     rescue SystemStackError
       warn "error[E0900]: recursion limit exceeded"
+      1
+    end
+
+    def format_file(path, check)
+      require_relative "formatter"
+      stdin = path == "-"
+      text = stdin ? $stdin.read : File.read(path, encoding: "UTF-8")
+      formatted = Formatter.format(text, path: path)
+      if check
+        return 0 if text == formatted
+        warn "#{path}: file needs formatting"
+        return 1
+      end
+      if stdin
+        $stdout.write(formatted)
+      elsif text != formatted
+        stat = File.lstat(path)
+        raise Error, "#{path}: refusing to overwrite a link or non-regular file" unless stat.file? && stat.nlink == 1
+        Tempfile.create("ori-fmt", File.dirname(path)) do |file|
+          file.write(formatted)
+          file.chmod(stat.mode & 0o777)
+          file.close
+          unless File.lstat(path).file? && File.binread(path) == text.b
+            raise Error, "#{path}: file changed during formatting"
+          end
+          File.rename(file.path, path)
+        end
+      end
+      0
+    rescue Error => e
+      warn e.message
       1
     end
   end

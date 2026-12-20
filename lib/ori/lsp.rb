@@ -54,7 +54,7 @@ module Ori
       id, method, params = message.values_at(:id, :method, :params)
       if @state == :starting && method == "initialize"
         @state = :running
-        return write(id: id, result: { capabilities: { textDocumentSync: 1 } })
+        return write(id: id, result: { capabilities: { textDocumentSync: 1, documentFormattingProvider: true } })
       end
       if @state != :running
         return unless message.key?(:id)
@@ -66,6 +66,9 @@ module Ori
       when "shutdown"
         @state = :shutdown
         write(id: id, result: nil)
+      when "textDocument/formatting"
+        doc = @documents.fetch(params.fetch(:textDocument).fetch(:uri))
+        write(id: id, result: format_edits(doc))
       when "textDocument/didOpen", "textDocument/didChange", "textDocument/didClose"
         doc = params.fetch(:textDocument)
         uri = doc.fetch(:uri)
@@ -85,6 +88,16 @@ module Ori
       else
         failure(id, -32601, "Method not found") if message.key?(:id)
       end
+    end
+
+    def format_edits(doc)
+      require_relative "formatter"
+      text = doc[:text]
+      formatted = Formatter.format(text, path: doc[:path])
+      return [] if text == formatted
+      [{ range: range(Source.new(text), 0...text.bytesize), newText: formatted }]
+    rescue Error
+      []
     end
 
     def path(uri)

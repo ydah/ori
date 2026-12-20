@@ -70,6 +70,17 @@ class TestLSP < Minitest::Test
     assert_equal [URI], replies.map { _1.dig(:params, :uri) }
   end
 
+  def test_formatting_uses_the_open_buffer
+    text = 'fn  main(){print("😀")}'
+    request = { id: 2, method: "textDocument/formatting", params: { textDocument: { uri: URI }, options: {} } }
+    replies = session(opened(text), request)
+    edit = replies.last.fetch(:result).first
+    assert_equal "fn main() { print(\"😀\") }\n", edit[:newText]
+    assert_equal({ line: 0, character: text.length + 1 }, edit.dig(:range, :end))
+    assert_empty session(opened(edit[:newText]), request).last.fetch(:result)
+    assert_empty session(opened("fn f("), request).last.fetch(:result)
+  end
+
   def test_unknown_requests_and_syntax_errors_do_not_end_session
     replies = session({ id: "x", method: "unknown" }, opened("fn main() { let = 2 }"))
     assert_equal(-32601, replies.first.dig(:error, :code))
