@@ -33,10 +33,30 @@ class TestPEG < Minitest::Test
     assert_equal %w[W0401 W0402], g.diagnostics.map(&:code).sort
   end
 
+  def test_check_rejects_non_consuming_repetition_in_skip
+    result = Ori.check('grammar G { skip = ws* token ws = re" *" pub rule start = "x" }')
+    assert_includes result.diagnostics.map(&:code), "E0403"
+  end
+
+  def test_check_rejects_repeating_a_rule_that_can_recover_without_consuming
+    result = Ori.check(<<~'ORI')
+      grammar G {
+        pub rule start = missing*
+        rule missing = "x" else recover(eof, "missing", "?")
+      }
+    ORI
+    assert_includes result.diagnostics.map(&:code), "E0403"
+  end
+
   def test_skip_and_tokens
     p = parser('skip = re" *" pub rule start = word+ token word = "a" "b"')
     assert_equal ["ab", "ab"], p.parse(" ab  ab ").fields.first
     assert_equal "Err", p.parse(" a b").name
+  end
+
+  def test_skip_can_repeat_a_consuming_token
+    p = parser('skip = ws* token ws = " " pub rule start = "x"')
+    assert_equal "x", p.parse("  x ").fields.first
   end
 
   def test_lookahead_repetition_and_range
@@ -58,6 +78,12 @@ class TestPEG < Minitest::Test
     assert_equal "Err", p.parse("(").name
     p = parser('pub token start = "(" ")" else error("閉じ括弧が必要です")')
     assert_includes p.parse("(").fields.first.render, "閉じ括弧が必要です"
+  end
+
+  def test_repetition_can_abort_with_an_error
+    p = parser('pub token start = (!eof "a" else error("期待: a"))*')
+    assert_equal "aa", p.parse("aa").fields.first
+    assert_includes p.parse("ab").fields.first.render, "期待: a"
   end
 
   def test_memo_and_trace
