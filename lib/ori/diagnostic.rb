@@ -3,6 +3,7 @@
 module Ori
   Diagnostic = Data.define(:code, :message, :loc, :source, :labels, :notes) do
     def initialize(code:, message:, loc:, source:, labels: [], notes: [])
+      source = loc.source if loc.is_a?(Source::Location)
       super
     end
 

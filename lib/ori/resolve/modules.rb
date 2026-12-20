@@ -1,0 +1,106 @@
+# frozen_string_literal: true
+
+module Ori
+  module Resolve
+    def self.link(result)
+      return result unless result.success?
+      Modules.new(result).link
+    end
+
+    class Modules
+      def initialize(result)
+        @root = result
+        @loaded = {}
+        @errors = []
+        @declarations = []
+      end
+
+      def link
+        visit(@root, nil)
+        ParseResult.new(@root.ast.with(children: @declarations.freeze), @errors, @root.source)
+      end
+
+      def visit(result, prefix)
+        path = File.expand_path(result.source.path)
+        @loaded[path] = nil
+        names = {}
+        exports = {}
+        aliases = {}
+        body = []
+        result.ast.children.each do |node|
+          decl = node.type == :pub ? node[0] : node
+          if decl.type == :import
+            import(decl, result.source, aliases, names)
+            next
+          end
+          next if prefix && decl.type == :test_decl
+          body << node
+          declared(decl).each do |name|
+            qualified = prefix ? "#{prefix}::#{name}" : name
+            if names.key?(name) && names[name] != qualified
+              @errors << Diagnostic.new("E0202", "`#{name}` is already defined", decl.loc, result.source)
+            end
+            names[name] = qualified
+            exports[name] = qualified if node.type == :pub
+          end
+        end
+        if prefix || !aliases.empty? || names.any? { |key, value| key != value }
+          scope = Qualify.new(aliases, result.source, @errors, !prefix.nil?)
+          body = body.map { scope.rewrite(_1, names) }
+        end
+        @declarations.concat(body)
+        @loaded[path] = exports
+      end
+
+      def declared(decl)
+        case decl.type
+        when :enum_decl then [decl[0].value] + decl[2].children.map { _1[0].value }
+        when :let then Qualify.bindings(decl[0])
+        when :fn_decl then decl[0].type == :method_name ? [] : [decl[0].value]
+        when :test_decl then []
+        else [decl[0].value]
+        end
+      end
+
+      def import(decl, source, aliases, names)
+        name = decl[0].children.map(&:value).join("/")
+        alias_name = decl[2]&.value || decl[0].children.last.value
+        std = %w[std/list std/map std/string].include?(name)
+        unless std
+          path = File.expand_path("#{name}.ori", File.dirname(source.path))
+          unless @loaded.key?(path)
+            result = Parser.parse(File.read(path, encoding: "UTF-8"), path: path)
+            @errors.concat(result.diagnostics)
+            return unless result.success?
+            visit(result, path.delete_suffix(".ori"))
+          end
+          exports = @loaded[path]
+          unless exports
+            @errors << Diagnostic.new("E0203", "circular import of `#{name}`", decl.loc, source)
+            return
+          end
+        end
+        if !decl[1] || decl[2]
+          if aliases.key?(alias_name)
+            @errors << Diagnostic.new("E0202", "`#{alias_name}` is already defined", decl.loc, source)
+          end
+          aliases[alias_name] = std ? :std : exports
+        end
+        decl[1]&.children&.each do |item|
+          key = item.value
+          if names.key?(key)
+            @errors << Diagnostic.new("E0202", "`#{key}` is already defined", item.loc, source)
+          elsif std || !exports.key?(key)
+            @errors << Diagnostic.new("E0201", "`#{name}` does not export `#{key}`", item.loc, source)
+          else
+            names[key] = exports[key]
+          end
+        end
+      rescue SystemCallError => e
+        @errors << Diagnostic.new("E0201", "cannot import `#{name}` (#{e.message})", decl.loc, source)
+      end
+    end
+  end
+end
+
+require_relative "qualify"

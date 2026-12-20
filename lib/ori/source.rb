@@ -3,6 +3,15 @@
 module Ori
   # Source text and a line index for mapping byte offsets to lines and columns.
   class Source
+    class Location < Range
+      attr_reader :source
+
+      def initialize(source, range)
+        @source = source
+        super(range.begin, range.end, true)
+      end
+    end
+
     attr_reader :path, :text
 
     def initialize(text, path: "(input)")
@@ -25,6 +34,9 @@ module Ori
       @text.byteslice(start, stop - start).chomp
     end
 
-    def slice(range) = @text.byteslice(range.begin, range.end - range.begin)
+    def slice(range)
+      text = range.is_a?(Location) ? range.source.text : @text
+      text.byteslice(range)
+    end
   end
 end

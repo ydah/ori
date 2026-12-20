@@ -1,0 +1,8 @@
+pub enum Expr {
+  Num(value: Int)
+  Add(lhs: Expr, rhs: Expr)
+  Sub(lhs: Expr, rhs: Expr)
+  Mul(lhs: Expr, rhs: Expr)
+  Div(lhs: Expr, rhs: Expr)
+  Neg(operand: Expr)
+}
