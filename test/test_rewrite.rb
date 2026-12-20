@@ -85,6 +85,8 @@ class TestRewrite < Minitest::Test
     end
     assert_equal ["E0301 a quote outside `rewrite` names its rule, as in Grammar.rule`...`"], errors.("fn f() -> Expr { `1` }")
     assert_equal ["E0201 grammar Calc2 has no rule `nope`"], errors.("fn f() -> Expr { Calc2.nope`1` }")
+    assert_equal ["W0310 the quote names `x`, which is also a variable here; write ${x} to use the variable"],
+                 errors.("fn f(x: Expr) -> Expr { Calc2.expr`x + 1` }")
     assert_match(/\AE0301 expected \S*Expr, got Int\z/, errors.("rewrite R for Expr { `${a}` => 1 }").join("|"))
     error = assert_raises(Ori::Interp::RuntimeError) { run_main("print(Calc2.expr`1 +`)") }
     assert_match(/\Athe quote does not parse as rule `expr`: expected/, error.message)

@@ -32,7 +32,7 @@ module Ori
       def quote_expression(n)
         rule_node, lit = n.type == :quote_rule ? [n[0], n[1]] : [nil, n]
         t = quote_type(rule_node, n)
-        lit.children.each_with_index { |part, i| infer(part) if i.odd? }
+        lit.children.each_with_index { |part, i| i.odd? ? infer(part) : check_capture(part) }
         t
       end
 
@@ -51,6 +51,15 @@ module Ori
         end
         @quoted = true
         nil
+      end
+
+      # Hygiene is only checked (design 10.3): a name written in quoted text that is also a local
+      # variable where the quote is was likely meant as a hole.
+      def check_capture(part)
+        part.value.scan(/[A-Za-z_][A-Za-z0-9_]*/).uniq.each do |name|
+          next unless @scopes.size > 1 && @scopes.drop(1).any? { _1.key?(name) }
+          error(part, "the quote names `#{name}`, which is also a variable here; write ${#{name}} to use the variable", "W0310")
+        end
       end
 
       def declare_rewrite(d)
