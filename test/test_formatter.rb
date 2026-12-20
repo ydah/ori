@@ -39,6 +39,15 @@ class TestFormatter < Minitest::Test
     ORI
   end
 
+  def test_nested_blocks_starting_on_the_same_line
+    assert_format(<<~ORI, "fn main(){if true {\nprint(1)\n}\n}")
+      fn main() { if true {
+          print(1)
+        }
+      }
+    ORI
+  end
+
   def test_peg_and_import
     assert_format(<<~'ORI', <<~'ORI')
       import calc/ast.{Num, Add}

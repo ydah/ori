@@ -60,7 +60,7 @@ module Ori
       end
       put(word, depth, space?(word, loc))
       if ["(", "[", "{"].include?(word)
-        base = word == "{" ? [@indent, @stack.last.first].min : @indent
+        base = word == "{" && opener == "{" ? @stack.last.first : @indent
         @stack << [base + 1, word]
       end
       @tight = (word == "-" && @starts[loc.begin]) || (word == ":" && @label)
