@@ -30,6 +30,7 @@
 
 %define api.prefix {ori_yy}
 %define api.token.raw
+%define lr.eliminate-unit-rules
 %start program
 
 %code requires {
@@ -100,15 +101,14 @@ void ori_yyerror(ORI_YYLTYPE *lloc, ori_parser *p, const char *msg);
 %token COMMA "," COLON ":" SEMI ";" DOT "." ASSIGN "=" QUESTION "?" BAR "|" AMP "&" CARET "^"
 
 %nterm <node> program top_item decl
-%nterm <node> import_decl module_path import_sel import_name import_as fn_decl fn_name type_params param ret_type
+%nterm <node> import_decl module_path import_sel name fn_decl fn_name param
 %nterm <node> struct_decl field_decl enum_decl variant variant_field type_decl test_decl let_decl
-%nterm <node> type type_path type_annot
+%nterm <node> type type_path
 %nterm <node> block stmt expr unary postfix primary arg string interp_parts lambda
 %nterm <node> if_expr match_expr match_arm map_entry
 %nterm <node> pattern pattern_alt pattern_primary literal_pat ctor_path pattern_field list_pat_item
-%nterm <node> grammar_decl grammar_item attribute rule_head rule_params rule_type pub_opt
+%nterm <node> grammar_decl grammar_item attribute rule_head pub_opt
 %nterm <node> peg_choice peg_alts peg_alt peg_seq peg_item peg_prefix peg_labeled peg_postfix peg_primary
-%nterm <op> rule_kind
 
 /* ---- Precedence increases from top to bottom ---- */
 %right FAT_ARROW          /* The body of fn(x) => expr extends as far right as possible. */
@@ -143,6 +143,32 @@ void ori_yyerror(ORI_YYLTYPE *lloc, ori_parser *p, const char *msg);
     | many(X) X           { $$ = ori_push(p, $1, $2, @2); }
     ;
 
+%rule opt_after(prefix, X) <node>
+    : %empty                     { $$ = NULL; }
+    | preceded(prefix, X)<node>  { $$ = $1; }
+    ;
+
+%rule args(X) <node>
+    : LPAREN seq0(COMMA, X) RPAREN { $$ = $2; }
+    ;
+
+%rule brackets1(X) <node>
+    : LBRACKET terminated(seq1(COMMA, X), COMMA?)<node> RBRACKET { $$ = $2; }
+    ;
+
+%rule %inline rule_kind <op>
+    : KW_RULE  { $$ = KW_RULE; }
+    | KW_TOKEN { $$ = KW_TOKEN; }
+    ;
+
+%rule %inline assign_op <op>
+    : ASSIGN  { $$ = ASSIGN; }
+    | PLUSEQ  { $$ = PLUSEQ; }
+    | MINUSEQ { $$ = MINUSEQ; }
+    ;
+
+%rule %inline unop : MINUS | BANG ;
+
 /* Inline binary operators so each expanded rule inherits the operator token's precedence. */
 %rule %inline binop
     : PLUS | MINUS | STAR | SLASH | PERCENT | EQ | NE | LT | LE | GT | GE
@@ -152,10 +178,9 @@ void ori_yyerror(ORI_YYLTYPE *lloc, ori_parser *p, const char *msg);
 %%
 
 program
-    : seq0(terms, top_item)        { p->root = RETAG($1, PROGRAM); $$ = p->root; }
+    : seq0(term+, top_item)        { p->root = RETAG($1, PROGRAM); $$ = p->root; }
     ;
 
-terms : term | terms term ;
 term  : NL | SEMI ;
 
 /* Newlines or commas separate entries in structs, enums, and match expressions. */
@@ -174,82 +199,78 @@ decl
 
 /* ---- import ---- */
 import_decl
-    : KW_IMPORT module_path opt(import_sel) opt(import_as)
-        { $$ = N3(IMPORT, @$, $2, $3, $4); }
+    : KW_IMPORT module_path opt(import_sel)[selection] opt_after(KW_AS, LIDENT)[alias]
+        { $$ = N3(IMPORT, @$, $module_path, $selection, $alias); }
     ;
 module_path
     : LIDENT                        { $$ = N1(MODULE_PATH, @$, $1); }
     | module_path SLASH LIDENT        { $$ = ori_push(p, $1, $3, @3); }
     ;
-import_sel  : DOT LBRACE seq0(item_sep, import_name) RBRACE   { $$ = $3; } ;
-import_name : LIDENT | UIDENT ;
-import_as   : KW_AS LIDENT                { $$ = $2; } ;
+import_sel  : DOT LBRACE seq0(item_sep, name) RBRACE   { $$ = $3; } ;
+name : LIDENT | UIDENT ;
 
 /* ---- Functions and methods ---- */
 fn_decl
-    : KW_FN fn_name opt(type_params) LPAREN seq0(COMMA, param) RPAREN opt(ret_type) block
-        { $$ = N5(FN_DECL, @$, $2, $3, $5, $7, $8); }
+    : KW_FN fn_name opt(brackets1(UIDENT))[vars] args(param)[params]
+      opt_after(ARROW, type)[result] block
+        { $$ = N5(FN_DECL, @$, $fn_name, $vars, $params, $result, $block); }
     ;
 fn_name
     : LIDENT                        { $$ = $1; }
     | UIDENT DOT LIDENT             { $$ = N2(METHOD_NAME, @$, $1, $3); }
     ;
-type_params : LBRACKET seq1(COMMA, UIDENT) COMMA? RBRACKET   { $$ = $2; } ;
-param
-    : LIDENT                        { $$ = N2(PARAM, @$, $1, NULL); }
-    | LIDENT COLON type               { $$ = N2(PARAM, @$, $1, $3); }
-    ;
-ret_type : ARROW type               { $$ = $2; } ;
+param : LIDENT opt_after(COLON, type) { $$ = N2(PARAM, @$, $1, $2); } ;
 
 /* ---- Type definitions ---- */
 struct_decl
-    : KW_STRUCT UIDENT opt(type_params) LBRACE seq0(item_sep, field_decl) RBRACE
-        { $$ = N3(STRUCT_DECL, @$, $2, $3, $5); }
+    : KW_STRUCT UIDENT opt(brackets1(UIDENT))[vars] LBRACE seq0(item_sep, field_decl)[fields] RBRACE
+        { $$ = N3(STRUCT_DECL, @$, $UIDENT, $vars, $fields); }
     ;
 field_decl : LIDENT COLON type        { $$ = N2(FIELD_DECL, @$, $1, $3); } ;
 
 enum_decl
-    : KW_ENUM UIDENT opt(type_params) LBRACE seq0(item_sep, variant) RBRACE
-        { $$ = N3(ENUM_DECL, @$, $2, $3, $5); }
+    : KW_ENUM UIDENT opt(brackets1(UIDENT))[vars] LBRACE seq0(item_sep, variant)[variants] RBRACE
+        { $$ = N3(ENUM_DECL, @$, $UIDENT, $vars, $variants); }
     ;
 variant
     : UIDENT                                  { $$ = N2(VARIANT, @$, $1, NULL); }
-    | UIDENT LPAREN seq0(COMMA, variant_field) RPAREN { $$ = N2(VARIANT, @$, $1, $3); }
+    | UIDENT args(variant_field)              { $$ = N2(VARIANT, @$, $1, $2); }
     ;
 variant_field
     : type                          { $$ = N2(VARIANT_FIELD, @$, NULL, $1); }
     | LIDENT COLON type               { $$ = N2(VARIANT_FIELD, @$, $1, $3); }
     ;
 type_decl
-    : KW_TYPE UIDENT opt(type_params) ASSIGN type   { $$ = N3(TYPE_DECL, @$, $2, $3, $5); }
+    : KW_TYPE UIDENT opt(brackets1(UIDENT))[vars] ASSIGN type
+        { $$ = N3(TYPE_DECL, @$, $UIDENT, $vars, $type); }
     ;
 test_decl : KW_TEST STRING block    { $$ = N2(TEST_DECL, @$, $2, $3); } ;
 let_decl
-    : KW_LET pattern opt(type_annot) ASSIGN expr    { $$ = N3(LET, @$, $2, $3, $5); }
+    : KW_LET pattern opt_after(COLON, type)[annotation] ASSIGN expr
+        { $$ = N3(LET, @$, $pattern, $annotation, $expr); }
     ;
 
 /* ---- Types ---- */
 type
     : type_path                                  { $$ = $1; }
-    | type_path LBRACKET seq1(COMMA, type) COMMA? RBRACKET          { $$ = N2(TYPE_APP, @$, $1, $3); }
-    | KW_FN LPAREN seq0(COMMA, type) RPAREN ARROW type   { $$ = N2(TYPE_FN, @$, $3, $6); }
-    | LPAREN seq0(COMMA, type) RPAREN                    { $$ = N1(TYPE_TUPLE, @$, $2); }
+    | type_path brackets1(type)                   { $$ = N2(TYPE_APP, @$, $1, $2); }
+    | KW_FN args(type) ARROW type                 { $$ = N2(TYPE_FN, @$, $2, $4); }
+    | args(type)                                 { $$ = N1(TYPE_TUPLE, @$, $1); }
     ;
 type_path
     : UIDENT                        { $$ = N1(TYPE_NAME, @$, $1); }
     | LIDENT DOT UIDENT             { $$ = N2(TYPE_NAME, @$, $3, $1); }
     ;
-type_annot : COLON type               { $$ = $2; } ;
 
 /* ---- Blocks and statements ---- */
-block : LBRACE seq0(terms, stmt) RBRACE   { $$ = RETAG($2, BLOCK); $$->loc = @$; } ;
+block : LBRACE seq0(term+, stmt) RBRACE   { $$ = RETAG($2, BLOCK); $$->loc = @$; } ;
 
 stmt
-    : KW_LET pattern opt(type_annot) ASSIGN expr    { $$ = N3(LET, @$, $2, $3, $5); }
-    | KW_VAR LIDENT opt(type_annot) ASSIGN expr     { $$ = N3(VAR, @$, $2, $3, $5); }
-    | expr[target] ASSIGN expr[value]               { $$ = ori_node_op(p, ORI_ASSIGN, ASSIGN, @$, 2, $target, $value); }
-    | expr PLUSEQ expr                           { $$ = ori_node_op(p, ORI_ASSIGN, $2, @$, 2, $1, $3); }
-    | expr MINUSEQ expr                          { $$ = ori_node_op(p, ORI_ASSIGN, $2, @$, 2, $1, $3); }
+    : let_decl
+    | KW_VAR LIDENT opt_after(COLON, type)[annotation] ASSIGN expr
+        { $$ = N3(VAR, @$, $LIDENT, $annotation, $expr); }
+    | expr[target] assign_op expr[value]
+        { $$ = ori_node_op(p, ORI_ASSIGN, $2, @$, 2, $target, $value); }
     | expr                                       { $$ = $1; }
     | KW_WHILE expr block                        { $$ = N2(WHILE, @$, $2, $3); }
     | KW_FOR pattern KW_IN expr block            { $$ = N3(FOR, @$, $2, $4, $5); }
@@ -264,20 +285,17 @@ stmt
 expr
     : expr[lhs] binop expr[rhs]   { $$ = ori_node_op(p, ORI_BINARY, $2, @$, 2, $lhs, $rhs); }
     | unary                           { $$ = $1; }
-    | KW_FN LPAREN seq0(COMMA, param) RPAREN FAT_ARROW expr
-                                      { $$ = N3(LAMBDA, @$, $3, NULL, $6); }
+    | KW_FN args(param) FAT_ARROW expr { $$ = N3(LAMBDA, @$, $2, NULL, $4); }
     ;
 unary
-    : MINUS unary                     { $$ = ori_node_op(p, ORI_UNARY, $1, @$, 1, $2); }
-    | BANG unary                     { $$ = ori_node_op(p, ORI_UNARY, $1, @$, 1, $2); }
+    : unop unary                    { $$ = ori_node_op(p, ORI_UNARY, $1, @$, 1, $2); }
     | postfix                       { $$ = $1; }
     ;
 postfix
     : primary                                   { $$ = $1; }
-    | postfix LPAREN seq0(COMMA, arg) RPAREN            { $$ = N2(CALL, @$, $1, $3); }
+    | postfix args(arg)                         { $$ = N2(CALL, @$, $1, $2); }
     | postfix LBRACKET expr RBRACKET                      { $$ = N2(INDEX, @$, $1, $3); }
-    | postfix DOT LIDENT                        { $$ = N2(MEMBER, @$, $1, $3); }
-    | postfix DOT UIDENT                        { $$ = N2(MEMBER, @$, $1, $3); }
+    | postfix DOT name                          { $$ = N2(MEMBER, @$, $1, $3); }
     | postfix QUESTION                               { $$ = N1(TRY, @$, $1); }
     ;
 arg
@@ -295,7 +313,7 @@ primary
         { $$ = N1(TUPLE, @$, $2); for (int i = 0; i < $4->n; i++) ori_push(p, $$, $4->kids[i], @$); }
     | LBRACKET seq0(COMMA, expr) RBRACKET       { $$ = RETAG($2, LIST_LIT); $$->loc = @$; }
     | LBRACKET COLON RBRACKET                   { $$ = N0(MAP_LIT, @$); }
-    | LBRACKET seq1(COMMA, map_entry) COMMA? RBRACKET  { $$ = RETAG($2, MAP_LIT); $$->loc = @$; }
+    | brackets1(map_entry)                      { $$ = RETAG($1, MAP_LIT); $$->loc = @$; }
     | block                         { $$ = $1; }
     | if_expr                       { $$ = $1; }
     | match_expr                    { $$ = $1; }
@@ -303,8 +321,8 @@ primary
     ;
 map_entry : expr COLON expr           { $$ = N2(MAP_ENTRY, @$, $1, $3); } ;
 lambda
-    : KW_FN LPAREN seq0(COMMA, param) RPAREN opt(ret_type) block
-        { $$ = N3(LAMBDA, @$, $3, $5, $6); }
+    : KW_FN args(param) opt_after(ARROW, type) block
+        { $$ = N3(LAMBDA, @$, $2, $3, $4); }
     ;
 string
     : STRING                        { $$ = $1; }
@@ -344,7 +362,7 @@ pattern_primary
     | literal_pat                       { $$ = N1(PAT_LIT, @$, $1); }
     | CHAR DOTDOT CHAR                  { $$ = N2(PAT_RANGE, @$, $1, $3); }
     | ctor_path                         { $$ = N2(PAT_CTOR, @$, $1, NULL); }
-    | ctor_path LPAREN seq0(COMMA, pattern_field) RPAREN   { $$ = N2(PAT_CTOR, @$, $1, $3); }
+    | ctor_path args(pattern_field)        { $$ = N2(PAT_CTOR, @$, $1, $2); }
     | LPAREN RPAREN                           { $$ = N0(PAT_TUPLE, @$); }
     | LPAREN pattern RPAREN                   { $$ = $2; }
     | LPAREN pattern COMMA seq0(COMMA, pattern) RPAREN
@@ -383,24 +401,19 @@ grammar_item
     | KW_SKIP ASSIGN peg_choice                { $$ = N1(SKIP_DECL, @$, $3); }
     ;
 rule_head
-    : many(attribute) pub_opt rule_kind LIDENT opt(rule_params) opt(rule_type)
-        { @$.start = $1->n ? $1->kids[0]->loc.start : $2 ? @2.start : @3.start;
-          $$ = ori_node_op(p, ORI_RULE_DECL, $3, @$, 5, $1, $2, $4, $5, $6); }
+    : many(attribute)[attrs] pub_opt rule_kind LIDENT[id]
+      opt(brackets1(LIDENT))[params] opt_after(COLON, type)[result]
+        { @$.start = $attrs->n ? $attrs->kids[0]->loc.start : $pub_opt ? @pub_opt.start : @3.start;
+          $$ = ori_node_op(p, ORI_RULE_DECL, $3, @$, 5, $attrs, $pub_opt, $id, $params, $result); }
     ;
 pub_opt
     : %empty                            { $$ = NULL; }
     | KW_PUB                            { $$ = N0(PUB, @$); }
     ;
-rule_kind
-    : KW_RULE                           { $$ = KW_RULE; }
-    | KW_TOKEN                          { $$ = KW_TOKEN; }
-    ;
 attribute
     : AT_IDENT                                  { $$ = N2(ATTRIBUTE, @$, $1, NULL); }
-    | AT_IDENT LPAREN seq0(COMMA, expr) RPAREN          { $$ = N2(ATTRIBUTE, @$, $1, $3); }
+    | AT_IDENT args(expr)                       { $$ = N2(ATTRIBUTE, @$, $1, $2); }
     ;
-rule_params : LBRACKET seq1(COMMA, LIDENT) COMMA? RBRACKET         { $$ = $2; } ;
-rule_type   : COLON type                          { $$ = $2; } ;
 
 peg_choice
     : peg_alts                          { $$ = $1; }
@@ -420,8 +433,8 @@ peg_seq
     ;
 peg_item
     : peg_prefix                        { $$ = $1; }
-    | peg_prefix KW_ELSE LIDENT LPAREN seq0(COMMA, expr) RPAREN
-        { $$ = N3(PEG_ELSE, @$, $1, $3, $5); }
+    | peg_prefix KW_ELSE LIDENT args(expr)
+        { $$ = N3(PEG_ELSE, @$, $1, $3, $4); }
     ;
 peg_prefix
     : peg_labeled                       { $$ = $1; }
@@ -444,8 +457,8 @@ peg_primary
     | CHAR DOTDOT CHAR                  { $$ = N2(PEG_RANGE, @$, $1, $3); }
     | REGEX                             { $$ = N1(PEG_REGEX, @$, $1); }
     | LIDENT                            { $$ = N2(PEG_REF, @$, $1, NULL); }
-    | LIDENT LBRACKET seq1(COMMA, peg_choice) COMMA? RBRACKET   { $$ = N2(PEG_REF, @$, $1, $3); }
-    | LPAREN peg_choice RPAREN                { $$ = $2; }
+    | LIDENT brackets1(peg_choice)       { $$ = N2(PEG_REF, @$, $1, $2); }
+    | delimited(LPAREN, peg_choice, RPAREN)<node>
     | LPAREN RPAREN                           { $$ = N0(PEG_EMPTY, @$); }
     | CARET                               { $$ = N0(PEG_CUT, @$); }
     ;

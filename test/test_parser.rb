@@ -47,6 +47,16 @@ class TestParser < Minitest::Test
     assert result.success?, result.diagnostics.map(&:render).join
   end
 
+  def test_function_and_assignment_spans
+    result = Ori::Parser.parse("fn f[T,](x: T,) -> T { var a = -1; a = 0; a += 2; a -= 1; x }")
+    assert result.success?, result.diagnostics.map(&:render).join
+    fn = result.ast[0]
+    assert_equal ["f", "T", "x: T", "T"], fn.children.take(4).map { result.source.slice(_1.loc) }
+    assignments = fn[4].children.select { _1.type == :assign }
+    assert_equal %i[= += -=], assignments.map(&:op)
+    assert_equal ["a = 0", "a += 2", "a -= 1"], assignments.map { result.source.slice(_1.loc) }
+  end
+
   def test_precedence
     ast = Ori::Parser.parse("fn f() { 1 + 2 * 3 - 4 }").ast
     expr = ast[0][4][0]
@@ -74,6 +84,14 @@ class TestParser < Minitest::Test
     d = result.diagnostics.first
     assert_equal "E0100", d.code
     assert_equal [2, 7], result.source.line_col(d.loc.begin)
+  end
+
+  def test_recovers_unclosed_call_and_block_at_eof
+    source = "fn f() { print(x"
+    result = Ori::Parser.parse(source)
+    assert_equal %w[E0100 N0101 N0101], result.diagnostics.map(&:code)
+    assert result.diagnostics.all? { _1.loc == (source.bytesize...source.bytesize) }
+    assert_equal :call, result.ast[0][4][0].type
   end
 
   def test_multiple_errors_are_reported
