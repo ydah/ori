@@ -2,6 +2,11 @@
 #include <stdbool.h>
 #include <string.h>
 
+/* Events for the lossless syntax tree, or nil when the session only computes values */
+static void truncate_events(VALUE events, long len) {
+  if (!NIL_P(events) && RARRAY_LEN(events) > len) rb_ary_resize(events, len);
+}
+
 /* Each byte indexes its operand at the same offset. A program returns [value, end] or nil. */
 static VALUE peg_run(VALUE native, VALUE run, VALUE program, VALUE start, VALUE outer) {
   if (ruby_stack_check()) rb_raise(rb_eSysStackError, "PEG nesting too deep");
@@ -16,6 +21,10 @@ static VALUE peg_run(VALUE native, VALUE run, VALUE program, VALUE start, VALUE 
   long length = RSTRING_LEN(code);
   if (!OBJ_FROZEN(code) || !OBJ_FROZEN(operands) || length != RARRAY_LEN(operands))
     rb_raise(rb_eArgError, "invalid PEG program");
+
+  VALUE events = rb_ivar_get(run, rb_intern("@events"));
+  if (!NIL_P(events)) Check_Type(events, T_ARRAY);
+  long entry = NIL_P(events) ? 0 : RARRAY_LEN(events), emark = entry;
 
   VALUE frame = outer, pos = start, value = Qnil;
   bool skip = RTEST(rb_funcall(outer, rb_intern("skip"), 0));
@@ -33,6 +42,7 @@ static VALUE peg_run(VALUE native, VALUE run, VALUE program, VALUE start, VALUE 
         rb_raise(rb_eArgError, "invalid PEG branch target");
       frame = rb_funcall(outer, rb_intern("branch"), 0);
       mark = RARRAY_LEN(diagnostics);
+      emark = NIL_P(events) ? 0 : RARRAY_LEN(events);
       pos = start;
       value = Qnil;
       continue;
@@ -50,6 +60,8 @@ static VALUE peg_run(VALUE native, VALUE run, VALUE program, VALUE start, VALUE 
       long offset = NUM2LONG(pos), n = RSTRING_LEN(arg);
       if (offset >= 0 && offset <= RSTRING_LEN(text) - n &&
           memcmp(RSTRING_PTR(text) + offset, RSTRING_PTR(arg), n) == 0) {
+        if (!NIL_P(events))
+          rb_ary_push(events, rb_ary_new_from_args(3, ID2SYM(rb_intern("token")), arg, LONG2NUM(n)));
         value = arg;
         pos = LONG2NUM(offset + n);
         continue;
@@ -88,10 +100,11 @@ static VALUE peg_run(VALUE native, VALUE run, VALUE program, VALUE start, VALUE 
     case '*': case '+': {
       VALUE values = rb_ary_new();
       for (;;) {
+        long before = NIL_P(events) ? 0 : RARRAY_LEN(events);
         VALUE at = skip ? rb_funcall(run, rb_intern("skip"), 1, pos) : pos;
-        if (NIL_P(at)) { match = Qnil; break; }
+        if (NIL_P(at)) { match = Qnil; truncate_events(events, before); break; }
         match = peg_run(native, run, arg, at, frame);
-        if (NIL_P(match)) break;
+        if (NIL_P(match)) { truncate_events(events, before); break; }
         Check_Type(match, T_ARRAY);
         pos = rb_ary_entry(match, 1);
         if (NUM2LONG(pos) <= NUM2LONG(at))
@@ -132,9 +145,10 @@ static VALUE peg_run(VALUE native, VALUE run, VALUE program, VALUE start, VALUE 
       pos = rb_ary_entry(match, 1);
       continue;
     }
-    if (next < 0) return Qnil;
+    if (next < 0) { truncate_events(events, entry); return Qnil; }
     if (RTEST(rb_funcall(frame, rb_intern("cut"), 0))) rb_throw("abort", Qnil);
     if (RARRAY_LEN(diagnostics) > mark) rb_ary_resize(diagnostics, mark);
+    truncate_events(events, emark);
     if (next == length) return Qnil;
     pc = next - 1;
   }

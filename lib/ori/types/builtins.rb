@@ -105,7 +105,15 @@ module Ori
         when "Span" then { "start" => INT, "end" => INT }
         when "Parser"
           { "parse" => fn(STRING, result(a, PARSE_ERROR)), "parse_source" => fn(SOURCE, result(a, PARSE_ERROR)),
-            "parse_partial" => fn(STRING, type("Tuple", option(a), list(DIAGNOSTIC))), "trace" => fn(STRING, STRING) }
+            "parse_partial" => fn(STRING, type("Tuple", option(a), list(DIAGNOSTIC))), "trace" => fn(STRING, STRING),
+            "parse_tree" => fn(STRING, type("SyntaxTree", a)) }
+        when "SyntaxTree"
+          { "root" => SYNTAX, "text" => fn(STRING), "diagnostics" => list(DIAGNOSTIC), "to_ast" => fn(option(a)),
+            "edit" => fn(SPAN, STRING, type("SyntaxTree", a)) }
+        when "Syntax"
+          { "kind" => STRING, "span" => SPAN, "is_token" => BOOL, "text" => fn(STRING), "children" => fn(list(SYNTAX)),
+            "parent" => fn(option(SYNTAX)), "find" => fn(STRING, list(SYNTAX)), "token_at" => fn(INT, option(SYNTAX)),
+            "errors" => fn(list(SYNTAX)) }
         when "ParseError"
           { "diagnostics" => list(DIAGNOSTIC), "render" => fn(STRING) }
         when "Diagnostic"

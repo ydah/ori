@@ -50,8 +50,8 @@ module Ori
       def option(t) = type("Option", t)
       def result(t, err) = type("Result", t, err)
 
-      INT, FLOAT, BOOL, CHAR, STRING, SPAN, SOURCE, DIAGNOSTIC, PARSE_ERROR =
-        %w[Int Float Bool Char String Span Source Diagnostic ParseError].map { Type.new(_1, [], nil) }
+      INT, FLOAT, BOOL, CHAR, STRING, SPAN, SOURCE, DIAGNOSTIC, PARSE_ERROR, SYNTAX =
+        %w[Int Float Bool Char String Span Source Diagnostic ParseError Syntax].map { Type.new(_1, [], nil) }
       UNIT = Type.new("Tuple", [], nil)
       NEVER = Type.new("Never", [], nil)
       ERROR = Type.new("<error>", [], nil)

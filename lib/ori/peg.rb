@@ -4,6 +4,7 @@ require_relative "peg/analysis"
 require_relative "peg/gir"
 require_relative "peg/ir"
 require_relative "peg/session"
+require_relative "cst"
 
 module Ori
   module PEG
@@ -53,6 +54,13 @@ module Ori
         value = session.parse(name)
         option = value ? Interp::Variant.new("Some", [value.first]) : Interp::Variant.new("None", [])
         Interp::Tuple.new([option, session.diagnostics])
+      end
+
+      def parse_tree(text)
+        session = Session.new(ir, Source.new(text), interp, tree: true)
+        value = session.parse(name)
+        root = CST::Builder.build(session.events, text, name)
+        CST::Tree.new(root, session.diagnostics, value && Interp::Variant.new("Some", [value.first]) || Interp::Variant.new("None", []), self)
       end
 
       def trace(text)

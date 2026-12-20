@@ -67,6 +67,8 @@ module Ori
       when Diagnostic then "Diagnostic"
       when PEG::Parser then "Parser"
       when PEG::ParseError then "ParseError"
+      when CST::Syntax then "Syntax"
+      when CST::Tree then "SyntaxTree"
       end
     end
 
@@ -112,8 +114,24 @@ module Ori
         end
       when PEG::Grammar then return v.parser(name)
       when PEG::Parser
-        if %w[parse parse_source parse_partial trace].include?(name)
+        if %w[parse parse_source parse_partial parse_tree trace].include?(name)
           return builtin { |src| v.public_send(name, src) }
+        end
+      when CST::Tree
+        case name
+        when "root", "diagnostics" then return v.public_send(name)
+        when "text" then return builtin { v.text }
+        when "to_ast" then return builtin { v.value }
+        when "edit" then return builtin { |span, text| v.edit(span, text) }
+        end
+      when CST::Syntax
+        case name
+        when "kind", "span" then return v.public_send(name)
+        when "is_token" then return v.token?
+        when "text", "children", "errors" then return builtin { v.public_send(name) }
+        when "parent" then return builtin { option(v.parent) }
+        when "find" then return builtin { |kind| v.find(kind) }
+        when "token_at" then return builtin { |offset| option(v.token_at(offset)) }
         end
       when PEG::ParseError
         return v.diagnostics if name == "diagnostics"
@@ -121,6 +139,8 @@ module Ori
       end
       raise RuntimeError, "undefined member `#{name}`"
     end
+
+    def option(value) = value ? Variant.new("Some", [value]) : @globals["None"]
 
     def check_offset(source, offset)
       size = source.text.bytesize

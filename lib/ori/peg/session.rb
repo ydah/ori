@@ -5,9 +5,11 @@ require "strscan"
 module Ori
   module PEG
     class Session
-      attr_reader :text, :diagnostics
+      attr_reader :text, :diagnostics, :events
 
-      def initialize(ir, source, interp, trace = nil)
+      # With tree: true the session also records events for the lossless syntax tree.
+      def initialize(ir, source, interp, trace = nil, tree: false)
+        @events = tree ? [] : nil
         @ir = ir
         @source = source
         @interp = interp
@@ -44,30 +46,58 @@ module Ori
 
         rule = @ir.rules.fetch(name)
         frame = IR::Frame.new(rule.params.zip(args).to_h, skipping && !rule.token, {})
-        return Native.peg_run(self, rule.body, pos, frame) unless rule.memo
+        return run_rule(rule, pos, frame) { memoized(name, rule, pos, args, skipping, frame) } if rule.memo
+        run_rule(rule, pos, frame) { Native.peg_run(self, rule.body, pos, frame) }
+      end
 
+      # A rule becomes a node of the syntax tree, and a token rule a single token.
+      def run_rule(rule, pos, frame)
+        return yield unless @events
+        start = @events.size
+        @events << [:open, rule_name(rule)] unless rule.token
+        match = yield
+        if !match
+          @events.slice!(start..)
+        elsif rule.token
+          @events.slice!(start..)
+          @events << [:token, rule_name(rule), match.last - pos]
+        else
+          @events << [:close]
+        end
+        match
+      end
+
+      def rule_name(rule) = (@rule_names ||= @ir.rules.to_h { [_2, _1] }.compare_by_identity)[rule]
+
+      def memoized(name, rule, pos, args, skipping, frame)
         key = [name, pos, args, skipping, @probing, @layout.last]
         if @memo.key?(key)
-          match, errors = @memo[key]
+          match, errors, events = @memo[key]
           @diagnostics.concat(errors)
+          @events&.concat(events)
           return match
         end
 
         # A recursive call at this position sees the longest successful prefix so far.
         seed = nil
         errors = []
+        events = []
         mark = @diagnostics.size
+        emark = @events&.size
         loop do
-          @memo[key] = [seed, errors]
+          @memo[key] = [seed, errors, events]
           candidate = Native.peg_run(self, rule.body, pos, frame)
           added = @diagnostics.slice!(mark..)
+          recorded = @events ? @events.slice!(emark..) : []
           break unless candidate && (!seed || candidate.last > seed.last)
           seed = candidate
           errors = added
+          events = recorded
           break unless rule.recursive
         end
-        @memo[key] = [seed, errors]
+        @memo[key] = [seed, errors, events]
         @diagnostics.concat(errors)
+        @events&.concat(events) if seed
         seed
       end
 
@@ -117,31 +147,50 @@ module Ori
       end
 
       def skip(pos)
+        mark = @events&.size
         pos = skip_trivia(pos)
-        aligned?(pos) ? pos : expected(pos, "a line at column #{@layout.last[0]}")
+        return pos if aligned?(pos)
+        @events&.slice!(mark..)
+        expected(pos, "a line at column #{@layout.last[0]}")
       end
 
       def skip_trivia(pos)
         return pos unless @ir.skip
+        pieces = []
         frame = IR::Frame.new({}, false, {})
         probe do
           loop do
+            mark = @events&.size
             match = Native.peg_run(self, @ir.skip, pos, frame)
             break unless match && match.last > pos
+            pieces.concat(@events[mark..].select { _1.first == :token }) if @events
             pos = match.last
           end
         end
+        at = pos - pieces.sum(&:last)
+        pieces.each do |_, kind, width|
+          @events << [:trivia, trivia_kind(kind, at, width), width]
+          at += width
+        end
         pos
+      end
+
+      # Trivia matched by a token rule keeps the rule's name.
+      def trivia_kind(kind, pos, width)
+        return kind if @ir.rules[kind]&.token
+        @text.byteslice(pos, width).match?(/\A\s+\z/) ? "whitespace" : "trivia"
       end
 
       def probe
         farthest, expected, probing = @farthest, @expected, @probing
         @farthest, @expected, @probing = -1, [], true
         mark = @diagnostics.size
+        emark = @events&.size
         catch(:abort) { yield }
       ensure
         @farthest, @expected, @probing = farthest, expected, probing
         @diagnostics.slice!(mark..) if @diagnostics.size > mark
+        @events&.slice!(emark..)
       end
 
       def reference(ref, pos, frame)
@@ -180,13 +229,20 @@ module Ori
         end
         value = action(fallback, frame, pos, stop)
         frame.labels[label] = value if label
+        # The expected element is missing, and the skipped input becomes an ERROR node.
+        if @events
+          @events << [:missing, label || "expected", 0]
+          @events.push([:open, "ERROR"], [:token, "skipped", stop - pos], [:close]) if stop > pos
+        end
         [value, stop]
       end
 
       def scan(regex, pos)
         @scanner.pos = pos
         value = @scanner.scan(regex)
-        value ? [value, @scanner.pos] : expected(pos, regex.source)
+        return expected(pos, regex.source) unless value
+        @events << [:token, "regex", @scanner.pos - pos] if @events
+        [value, @scanner.pos]
       end
 
       def cover(site)
@@ -197,7 +253,10 @@ module Ori
         if @text.byteslice(pos, literal.bytesize) == literal
           @scanner.pos = pos
           length = @scanner.match?(@ir.word)
-          return [literal, pos + literal.bytesize] unless length && length > literal.bytesize
+          unless length && length > literal.bytesize
+            @events << [:token, literal, literal.bytesize] if @events
+            return [literal, pos + literal.bytesize]
+          end
         end
         expected(pos, literal.inspect)
       end
@@ -205,7 +264,10 @@ module Ori
       def character(range, pos)
         @scanner.pos = pos
         value = @scanner.getch
-        return [value, @scanner.pos] if value && (!range || range.cover?(value))
+        if value && (!range || range.cover?(value))
+          @events << [:token, "char", @scanner.pos - pos] if @events
+          return [value, @scanner.pos]
+        end
         expected(pos, range ? range.inspect : "any character")
       end
 

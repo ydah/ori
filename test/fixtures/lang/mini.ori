@@ -37,3 +37,25 @@ test "keeps keywords off identifiers" {
   let tree = Mini.block.parse("{ letter; }")?
   assert_eq(tree, Block([ExprStmt(Var("letter"))]))
 }
+
+test "keeps every byte in the syntax tree" {
+  let text = "{ let x = 1; // note\n  x; }"
+  let tree = Mini.block.parse_tree(text)
+  assert_eq(tree.text(), text)
+  assert_eq(tree.root.kind, "block")
+  assert_eq(tree.root.find("comment").len(), 1)
+  assert_eq(tree.root.errors().len(), 0)
+  let x = tree.root.token_at(23).unwrap()
+  assert_eq(x.text(), "x")
+  assert_eq(x.parent().unwrap().kind, "variable")
+  assert_eq(tree.to_ast(), Some(Block([Let("x", Lit("1")), ExprStmt(Var("x"))])))
+}
+
+test "marks what it cannot parse" {
+  let tree = Mini.block.parse_tree("{ let x = ; }")
+  assert_eq(tree.text(), "{ let x = ; }")
+  assert(tree.root.errors().len() > 0)
+  assert(tree.diagnostics.len() > 0)
+  let fixed = tree.edit(Span(10, 10), "2")
+  assert_eq(fixed.diagnostics.len(), 0)
+}

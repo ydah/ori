@@ -15,8 +15,8 @@ module Ori
       include Patterns
       include Grammar
 
-      ARITY = { "List" => 1, "Map" => 2, "Result" => 2, "Option" => 1, "Parser" => 1,
-                **%w[Int Float Bool Char String Span Source Diagnostic ParseError].to_h { [_1, 0] } }.freeze
+      ARITY = { "List" => 1, "Map" => 2, "Result" => 2, "Option" => 1, "Parser" => 1, "SyntaxTree" => 1,
+                **%w[Int Float Bool Char String Span Source Diagnostic ParseError Syntax].to_h { [_1, 0] } }.freeze
 
       def initialize(source)
         @source = source
