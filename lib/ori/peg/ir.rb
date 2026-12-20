@@ -16,20 +16,26 @@ module Ori
       end
       attr_reader :rules, :skip
 
+      attr_reader :word
+
       def initialize(analysis)
         @regexes = analysis.regexes
+        @analysis = analysis
+        @word = analysis.word_pattern
         @skip = compile(analysis.skip) if analysis.skip
         @rules = analysis.rules.transform_values do |rule|
           params = (rule[3]&.children || []).map(&:value)
           recursive = analysis.left_recursive.include?(rule[2].value)
           token = rule.op == :token
-          Rule.new(params, token, recursive, recursive || !rule[0].children.empty?, compile(rule[5], token))
+          memo = recursive || rule[0].children.any? { _1[0].value == "memo" }
+          Rule.new(params, token, recursive, memo, compile(rule[5], token))
         end
       end
 
       private
 
-      def compile(node, token = false)
+      def compile(node, token = @token)
+        outer, @token = @token, token
         program = Program.new("".b, [])
         if node.type == :peg_choice
           node.children.each do |alt|
@@ -56,12 +62,20 @@ module Ori
         program.code.freeze
         program.operands.freeze
         program
+      ensure
+        @token = outer
       end
 
       def emit(program, node)
         case node.type
         when :peg_choice then program.emit("(", compile(node))
-        when :peg_lit, :peg_char then program.emit("L", node[0].value)
+        when :peg_lit, :peg_char
+          # With an @word rule, keywords such as "in" must not match the start of "index".
+          if !@token && node.type == :peg_lit && @analysis.keyword?(node[0].value)
+            program.emit("K", node[0].value)
+          else
+            program.emit("L", node[0].value)
+          end
         when :peg_regex then program.emit("R", @regexes.fetch(node))
         when :peg_range then program.emit("-", node[0].value..node[1].value)
         when :peg_ref

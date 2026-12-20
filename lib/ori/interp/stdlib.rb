@@ -35,6 +35,7 @@ module Ori
           nil
         end,
         "String" => Namespace.new({ "from_code" => builtin { |c| c.chr(Encoding::UTF_8) } }),
+        "Float" => Namespace.new({ "nan" => builtin { Float::NAN }, "infinity" => builtin { Float::INFINITY } }),
         "Source" => builtin("path", "text") { |path, text| Source.new(text, path: path) },
         "Span" => builtin("start", "end") do |a, b|
           raise RuntimeError, "invalid range for Span" unless a.between?(0, b)

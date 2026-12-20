@@ -18,6 +18,7 @@ module Ori
         }
         builtin = {
           "String" => type("StringType"),
+          "Float" => type("FloatType"),
           "Source" => fn(STRING, STRING, SOURCE, labels: %w[path text]),
           "Span" => fn(INT, INT, SPAN, labels: %w[start end]),
           "print" => fn(a, UNIT), "eprint" => fn(a, UNIT), "panic" => fn(STRING, NEVER),
@@ -71,6 +72,7 @@ module Ori
         x = Variable.new
         case t.name
         when "StringType" then { "from_code" => fn(INT, STRING) }
+        when "FloatType" then { "nan" => fn(FLOAT), "infinity" => fn(FLOAT) }
         when "String"
           radix = count == 1 ? [INT] : []
           { "len" => fn(INT), "slice" => fn(INT, INT, STRING), "split" => fn(STRING, list(STRING)),

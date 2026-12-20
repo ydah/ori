@@ -136,6 +136,15 @@ module Ori
         value ? [value, @scanner.pos] : expected(pos, regex.source)
       end
 
+      def keyword(literal, pos)
+        if @text.byteslice(pos, literal.bytesize) == literal
+          @scanner.pos = pos
+          length = @scanner.match?(@ir.word)
+          return [literal, pos + literal.bytesize] unless length && length > literal.bytesize
+        end
+        expected(pos, literal.inspect)
+      end
+
       def character(range, pos)
         @scanner.pos = pos
         value = @scanner.getch

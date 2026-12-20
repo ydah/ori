@@ -1,4 +1,4 @@
-import calc.{Calc2, Expr}
+import precedence.{Calc2, Expr}
 
 // 対象言語の構文のまま書ける書き換え規則
 rewrite Simplify for Expr {

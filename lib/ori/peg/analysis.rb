@@ -13,26 +13,35 @@ module Ori
         @references = Hash.new { |h, k| h[k] = [] }
         declaration[1].children.each do |node|
           if node.type == :skip_decl
-            report("E0407", node, "duplicate `skip` declaration") if @skip
+            report("E0405", node, "duplicate `skip` declaration") if @skip
             @skip = node[0]
             next
           end
           name = node[2].value
-          report("E0407", node[2], "duplicate rule `#{name}`") if @rules.key?(name) || %w[any eof].include?(name)
+          report("E0405", node[2], "duplicate rule `#{name}`") if @rules.key?(name) || %w[any eof].include?(name)
           @rules[name] = node
         end
         @rules.each do |name, rule|
           rule[0].children.each do |attr|
-            report("E0408", attr, "unknown attribute") unless attr[0].value == "memo" && !attr[1]
+            report("E0408", attr, "unknown attribute `@#{attr[0].value}`") unless GIR::KNOWN_ATTRIBUTES.include?(attr[0].value)
+            report("E0408", attr, "`@memo` takes no arguments") if attr[0].value == "memo" && attr[1]
           end
+          @word ||= word_regex(rule) if rule[0].children.any? { _1[0].value == "word" }
           params = (rule[3]&.children || []).map(&:value)
-          report("E0407", rule[3], "duplicate rule parameter") if params.uniq != params
+          report("E0405", rule[3], "duplicate rule parameter") if params.uniq != params
           inspect_expression(rule[5], name, params)
         end
         inspect_expression(@skip, nil, []) if @skip
         check_recursion
         warn_unused
+        check_keywords
       end
+
+      # The regular expression of an identifier rule marked @word, used to keep keywords from matching
+      # the start of identifiers.
+      attr_reader :word, :word_pattern
+
+      def keyword?(text) = @word && !text.empty? && @word.match?(text)
 
       private
 
@@ -43,22 +52,13 @@ module Ori
       def inspect_expression(node, name, params, labels = [])
         case node.type
         when :peg_choice
-          prefixes = []
-          node.children.each do |alt|
-            first = alt[0][0]
-            if %i[peg_lit peg_char].include?(first.type)
-              if first[0].value.start_with?(*prefixes)
-                report("W0401", first, "unreachable alternative because an earlier alternative matches its prefix")
-              end
-              prefixes << first[0].value if alt[0].children.one?
-            end
-            inspect_expression(alt[0], name, params, [])
-          end
+          check_alternatives(node)
+          node.children.each { inspect_expression(_1[0], name, params, []) }
         when :peg_seq
           node.children.each { inspect_expression(_1, name, params, labels) }
         when :peg_label
           key = node[0].value
-          report("E0402", node[0], "duplicate label `#{key}`") if labels.include?(key)
+          report("E0403", node[0], "duplicate label `#{key}`") if labels.include?(key)
           labels << key
           inspect_expression(node[1], name, params, labels)
         when :peg_ref
@@ -73,13 +73,13 @@ module Ori
             end
           end
           expected = params.include?(ref) ? 0 : (@rules[ref]&.[](3)&.children&.length || 0)
-          report("E0406", node, "wrong number of arguments for rule `#{ref}` (expected #{expected}, got #{arguments.size})") unless arguments.size == expected
+          report("E0404", node, "wrong number of arguments for rule `#{ref}` (expected #{expected}, got #{arguments.size})") unless arguments.size == expected
           arguments.each { inspect_expression(_1, name, params) }
         when :peg_regex
           begin
             @regexes[node] = Regexp.new(node[0].value)
           rescue RegexpError => e
-            report("E0405", node, "invalid regular expression: #{e.message}")
+            report("E0430", node, "invalid regular expression: #{e.message}")
           end
         when :peg_else
           kind = node[1].value
@@ -93,7 +93,7 @@ module Ori
             ref = args.first.value
             if @rules.key?(ref)
               @references[name] << ref
-              report("E0406", args.first, "a synchronization rule cannot take arguments") if @rules[ref][3]
+              report("E0404", args.first, "a synchronization rule cannot take arguments") if @rules[ref][3]
             elsif !params.include?(ref) && !%w[any eof].include?(ref)
               report("E0401", args.first, "undefined rule `#{ref}`")
             end
@@ -104,12 +104,98 @@ module Ori
         end
       end
 
+      # PEG commits to the first alternative that matches, so a later alternative never runs when an
+      # earlier one matches a prefix of everything it can match.
+      def check_alternatives(choice)
+        shapes = choice.children.map { |alt| alt[0].children.map { shape(_1) } }
+        choice.children.each_with_index do |alt, i|
+          earlier = (0...i).find { |j| shapes[j] == shapes[i] }
+          if earlier
+            report("W0403", alt, "this alternative repeats alternative #{earlier + 1}")
+            next
+          end
+          earlier = (0...i).find { |j| shapes[j].size < shapes[i].size && shapes[i].first(shapes[j].size) == shapes[j] && !shapes[j].empty? }
+          if earlier
+            report("W0402", alt, "unreachable alternative because alternative #{earlier + 1} matches its prefix first; put the longer alternative first")
+            next
+          end
+          first = alt[0][0]
+          next unless %i[peg_lit peg_char].include?(first.type)
+          shadow = (0...i).find do |j|
+            other = choice.children[j][0]
+            other.children.one? && %i[peg_lit peg_char].include?(other[0].type) && first[0].value.start_with?(other[0][0].value)
+          end
+          report("W0401", first, "unreachable alternative because alternative #{shadow + 1} matches its prefix") if shadow
+        end
+      end
+
+      # The structure of an expression without labels and locations
+      def shape(n)
+        return n.inspect unless n.is_a?(AST::Node)
+        return shape(n[1]) if n.type == :peg_label
+        return "#{n.type}:#{n.value.inspect}" if n.children.empty?
+        "(#{n.type} #{n.op} #{n.children.map { shape(_1) }.join(' ')})"
+      end
+
+      def word_regex(rule)
+        alt = rule[5].children.first
+        item = alt && alt[0].children.one? ? alt[0][0] : nil
+        item = item[1] if item&.type == :peg_label
+        if item&.type == :peg_regex
+          @word_pattern = Regexp.new(item[0].value)
+          return Regexp.new("\\A(?:#{item[0].value})\\z")
+        end
+        report("E0408", rule[2], "a rule marked `@word` must consist of one regular expression")
+        nil
+      rescue RegexpError
+        nil
+      end
+
+      # Without @word, a keyword such as "in" also matches the start of the identifier "index".
+      def check_keywords
+        return if @word
+        identifiers = @rules.values.filter_map do |rule|
+          next unless rule.op == :token
+          alt = rule[5].children.first
+          item = alt && alt[0].children.one? ? alt[0][0] : nil
+          item = item[1] if item&.type == :peg_label
+          [rule, Regexp.new("\\A(?:#{item[0].value})")] if item&.type == :peg_regex
+        rescue RegexpError
+          nil
+        end
+        return if identifiers.empty?
+        @rules.each_value do |rule|
+          next if rule.op == :token
+          each_literal(rule[5]) do |lit|
+            text = lit[0].value
+            id = identifiers.find { |_, re| (m = re.match(text + "a")) && m[0].size > text.size }
+            next unless id && text.match?(/\A\w+\z/)
+            report("W0406", lit, "keyword #{text.inspect} also matches the start of identifiers such as #{(text + 'a').inspect}; mark rule `#{id[0][2].value}` with @word")
+          end
+        end
+      end
+
+      # Skip literals followed by a negative lookahead, which already guards the identifier boundary.
+      def each_literal(n, &blk)
+        return unless n.is_a?(AST::Node)
+        if n.type == :peg_lit
+          yield n
+        elsif n.type == :peg_seq
+          n.children.each_with_index do |item, i|
+            next if item.type == :peg_lit && n.children[i + 1]&.type == :peg_not
+            each_literal(item, &blk)
+          end
+        elsif !%i[peg_not peg_and].include?(n.type)
+          n.children.each { each_literal(_1, &blk) }
+        end
+      end
+
       def warn_unused
         used = @rules.keys.select { @rules[_1][1] } + @references[nil]
         used.uniq!
         used.each { |name| used.concat(@references[name] - used) }
         (@rules.keys - used).each do |name|
-          report("W0402", @rules[name][2], "unused rule `#{name}`")
+          report("W0404", @rules[name][2], "unused rule `#{name}`")
         end
       end
 
@@ -178,12 +264,12 @@ module Ori
           end
           break if @nullable == before
         end
-        @empty_loops.each_key { report("E0403", _1, "cannot repeat an expression that matches empty input") }
+        @empty_loops.each_key { report("E0402", _1, "cannot repeat an expression that matches empty input") }
         @left_recursive = graph.keys.select { graph[_1].delete(_1) }
         graph.each_key do |name|
           reachable = graph[name].dup
           reachable.each { |ref| reachable.concat(graph[ref] - reachable) }
-          report("E0404", @rules[name][2], "indirect left recursion in rule `#{name}`") if reachable.include?(name)
+          report("E0420", @rules[name][2], "indirect left recursion in rule `#{name}`") if reachable.include?(name)
         end
       end
     end

@@ -18,11 +18,13 @@ class TestPEG < Minitest::Test
   def test_static_errors
     {
       'pub rule start = unknown' => "E0401",
-      'pub rule start = x:"a" x:"b" => x' => "E0402",
-      'pub rule start = empty+ rule empty = re"a*"' => "E0403",
-      'pub rule start = a rule a = "x"? start | "y"' => "E0404",
-      'pub rule start = re"["' => "E0405",
-      'pub rule start = pair["a"] rule pair[a,b] = a b' => "E0406"
+      'pub rule start = empty+ rule empty = re"a*"' => "E0402",
+      'pub rule start = x:"a" x:"b" => x' => "E0403",
+      'pub rule start = pair["a"] rule pair[a,b] = a b' => "E0404",
+      'pub rule start = "a" rule start = "b"' => "E0405",
+      'pub rule start = "a" @nope rule other = "b"' => "E0408",
+      'pub rule start = a rule a = "x"? start | "y"' => "E0420",
+      'pub rule start = re"["' => "E0430"
     }.each do |rules, code|
       assert_includes grammar(rules).diagnostics.map(&:code), code, rules
     end
@@ -30,12 +32,12 @@ class TestPEG < Minitest::Test
 
   def test_static_warnings
     g = grammar('pub rule start = "=" | "==" rule unused = any')
-    assert_equal %w[W0401 W0402], g.diagnostics.map(&:code).sort
+    assert_equal %w[W0401 W0404], g.diagnostics.map(&:code).sort
   end
 
   def test_check_rejects_non_consuming_repetition_in_skip
     result = Ori.check('grammar G { skip = ws* token ws = re" *" pub rule start = "x" }')
-    assert_includes result.diagnostics.map(&:code), "E0403"
+    assert_includes result.diagnostics.map(&:code), "E0402"
   end
 
   def test_check_rejects_repeating_a_rule_that_can_recover_without_consuming
@@ -45,7 +47,7 @@ class TestPEG < Minitest::Test
         rule missing = "x" else recover(eof, "missing", "?")
       }
     ORI
-    assert_includes result.diagnostics.map(&:code), "E0403"
+    assert_includes result.diagnostics.map(&:code), "E0402"
   end
 
   def test_skip_and_tokens
@@ -128,12 +130,12 @@ class TestPEG < Minitest::Test
 
   def test_parameterized_empty_repetition
     g = grammar('pub rule start = several[()] rule several[x] = x*')
-    assert_includes g.diagnostics.map(&:code), "E0403"
+    assert_includes g.diagnostics.map(&:code), "E0402"
   end
 
   def test_indirect_left_recursion_through_a_parameter
     g = grammar('pub rule start = apply[start] rule apply[x] = x')
-    assert_includes g.diagnostics.map(&:code), "E0404"
+    assert_includes g.diagnostics.map(&:code), "E0420"
   end
 
   def test_seed_growth_with_forwarded_parameters

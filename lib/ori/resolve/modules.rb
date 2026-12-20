@@ -20,11 +20,13 @@ module Ori
         @loaded = {}
         @errors = []
         @declarations = []
+        @types = {}
       end
 
       def link
         visit(@root, nil)
-        ParseResult.new(@root.ast.with(children: @declarations.freeze), @errors, @root.source)
+        program = PEG::GIR.inherit(@root.ast.with(children: @declarations.freeze), @root.source, @errors)
+        ParseResult.new(program, @errors, @root.source)
       end
 
       def visit(result, prefix)
@@ -33,7 +35,7 @@ module Ori
         names = {}
         exports = {}
         body = []
-        result.ast.children.each do |node|
+        PEG::GIR.expand(result.ast, result.source, @errors).children.each do |node|
           decl = node.decl
           if decl.type == :import
             import(decl, result.source, names)
@@ -47,11 +49,12 @@ module Ori
               @errors << Diagnostic.new("E0202", "`#{name}` is already defined", decl.loc, result.source)
             end
             names[name] = qualified
+            @types[qualified] = true if %i[enum_decl struct_decl type_decl].include?(decl.type) && name == decl[0].value
             exports[name] = qualified if node.public?
           end
         end
         if prefix || names.any? { |key, value| key != value }
-          scope = Qualify.new(result.source, @errors, !prefix.nil?)
+          scope = Qualify.new(result.source, @errors, !prefix.nil?, @types)
           body = body.map { scope.rewrite(_1, names) }
         end
         @declarations.concat(body)

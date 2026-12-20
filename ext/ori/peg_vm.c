@@ -54,6 +54,9 @@ static VALUE peg_run(VALUE native, VALUE run, VALUE program, VALUE start, VALUE 
     case 'R':
       match = rb_funcall(run, rb_intern("scan"), 2, arg, pos);
       break;
+    case 'K':
+      match = rb_funcall(run, rb_intern("keyword"), 2, arg, pos);
+      break;
     case '-':
       match = rb_funcall(run, rb_intern("character"), 2, arg, pos);
       break;

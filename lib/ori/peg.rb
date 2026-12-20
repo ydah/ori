@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "peg/analysis"
+require_relative "peg/gir"
 require_relative "peg/ir"
 require_relative "peg/session"
 

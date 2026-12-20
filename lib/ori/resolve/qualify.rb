@@ -4,10 +4,11 @@ module Ori
   module Resolve
     # Qualify names within each module so type checking and execution refer to the same declarations.
     class Qualify
-      def initialize(source, errors, imported)
+      def initialize(source, errors, imported, types)
         @source = source
         @errors = errors
         @imported = imported
+        @types = types
       end
 
       def self.bindings(pat)
@@ -68,6 +69,9 @@ module Ori
             [field, *node.children.drop(2)]
           elsif node.type == :member
             [rewrite(a, names), b]
+          elsif node.type == :type_name && !@types.key?(names[a.value])
+            # A variant such as Json.Bool does not hide the built-in type Bool.
+            node.children
           else
             node.children.map { rewrite(_1, names) }
           end
