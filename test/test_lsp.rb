@@ -70,6 +70,13 @@ class TestLSP < Minitest::Test
     assert_equal [URI], replies.map { _1.dig(:params, :uri) }
   end
 
+  def test_circular_imports_report_the_open_document_that_closes_the_cycle
+    dep = URI.sub("main.ori", "lib.ori")
+    replies = session(opened("import lib"), opened("import main", dep))
+    reports = replies.to_h { |r| [r[:params][:uri], r[:params][:diagnostics]] }
+    [URI, dep].each { |uri| assert_equal ["E0203"], reports.fetch(uri).map { _1[:code] } }
+  end
+
   def test_formatting_uses_the_open_buffer
     text = 'fn  main(){print("😀")}'
     request = { id: 2, method: "textDocument/formatting", params: { textDocument: { uri: URI }, options: {} } }

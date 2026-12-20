@@ -107,15 +107,13 @@ module Ori
 
     def diagnose
       sources = @documents.values.to_h { _1.values_at(:path, :text) }
+      uris = @documents.to_h { |uri, doc| [doc[:path], uri] }
       reports = @documents.transform_values { [] }
-      @documents.each do |uri, doc|
-        file = doc[:path]
-        result = Ori.check(doc[:text], path: file, sources: sources)
+      @documents.each_value do |doc|
+        result = Ori.check(doc[:text], path: doc[:path], sources: sources)
         result.diagnostics.each do |d|
-          target = uri
-          if d.source.path != file
-            next if sources.key?(d.source.path)
-            target = "file://#{URI::DEFAULT_PARSER.escape(d.source.path, /[^a-zA-Z0-9._~\/-]/)}"
+          target = uris.fetch(d.source.path) do
+            "file://#{URI::DEFAULT_PARSER.escape(d.source.path, /[^a-zA-Z0-9._~\/-]/)}"
           end
           (reports[target] ||= []) << { range: range(d.source, d.loc), severity: SEVERITY.fetch(d.severity),
                                        code: d.code, source: "ori", message: d.message }
