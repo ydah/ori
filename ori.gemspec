@@ -5,7 +5,7 @@ require_relative "lib/ori/version"
 Gem::Specification.new do |spec|
   spec.name = "ori"
   spec.version = Ori::VERSION
-  spec.authors = ["you"]
+  spec.authors = ["ydah"]
   spec.summary = "A language for writing parsers"
   spec.required_ruby_version = ">= 3.3.0"
 
