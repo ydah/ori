@@ -85,6 +85,19 @@ class TestVM < Minitest::Test
     ORI
   end
 
+  def test_closures_capture_each_iteration_binding
+    assert_output_from_ori("1 2\n", <<~ORI)
+      fn main() {
+        var first = fn() => 0
+        var second = fn() => 0
+        for item in [1, 2] {
+          if item == 1 { first = fn() => item } else { second = fn() => item }
+        }
+        print(first(), second())
+      }
+    ORI
+  end
+
   def test_break_in_while_condition_exits_the_inner_loop
     assert_output_from_ori("2\n", <<~ORI)
       fn main() {

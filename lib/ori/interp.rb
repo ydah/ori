@@ -207,8 +207,10 @@ module Ori
 
     def for_loop(spec, env, value)
       pattern, body = spec
+      name = pattern[0].value if pattern.type == :pat_bind
       each_item(value) do |item|
-        break unless iteration(body, env.child(bind(pattern, item)))
+        bindings = name ? { name => item } : bind(pattern, item)
+        break unless iteration(body, env.child(bindings))
       end
       nil
     end
