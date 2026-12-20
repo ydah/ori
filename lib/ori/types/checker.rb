@@ -115,7 +115,9 @@ module Ori
         when :type_tuple then return type("Tuple", *items(n[0]).map { annotation(_1, params, seen) })
         when :type_fn then return fn(*items(n[0]).map { annotation(_1, params, seen) }, annotation(n[1], params, seen))
         end
-        id = n.type == :type_app ? n[0][0] : n[0]
+        path = n.type == :type_app ? n[0] : n
+        return undefined(path[1]) if path[1]
+        id = path[0]
         name = id.value
         return params[name] if params.key?(name) && n.type == :type_name
         args = n.type == :type_app ? items(n[1]).map { annotation(_1, params, seen) } : []

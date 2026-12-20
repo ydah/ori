@@ -175,7 +175,8 @@ module Ori
         else
           sig = infer(callee)
         end
-        if callee.value == "abs" && count == 1 && lookup("abs").type.is_a?(Scheme)
+        builtin = callee.value if callee.type == :ident && lookup(callee.value).equal?(@scopes.first[callee.value])
+        if builtin == "abs" && count == 1 && args.first&.type != :named_arg
           return numeric(n, prefix.first || infer(args.first))
         end
         if sig.name.nil?
@@ -187,7 +188,7 @@ module Ori
           return sig if sig == ERROR
           return error(n, "#{sig} is not callable")
         end
-        if sig.args.length != count + 1 && !%w[print eprint].include?(callee.value)
+        if sig.args.length != count + 1 && !%w[print eprint].include?(builtin)
           error(n, "wrong number of arguments (expected #{sig.args.length - 1}, got #{count})")
         end
         prefix.each_with_index { |t, i| unify(n, sig.args[i], t) if i < sig.args.size - 1 }

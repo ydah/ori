@@ -46,6 +46,7 @@ module Ori
         if (rules = @grammars[t.name])
           rule = rules[name]
           return error(node, "rule `#{name}` is not public", "E0201") unless rule&.public
+          return error(node, "rules with parameters can only be called inside a grammar") unless rule.params.empty?
           return type("Parser", rule.ret)
         end
         if (fields = @fields[t.name]) && (field = fields.last[name])

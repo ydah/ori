@@ -12,6 +12,22 @@ class TestTypes < Minitest::Test
 
   def codes(src) = check(src).map(&:code)
 
+  def test_builtin_names_can_be_shadowed
+    assert_empty codes('fn f() -> String { let abs = fn(x) => "ok"; abs(1) }')
+    refute_empty codes('fn f() { let print = fn(x) => (); print() }')
+    refute_empty codes('fn f() { let abs = fn(x) => "neg"; print(abs(1) + 1) }')
+  end
+
+  def test_only_concrete_public_rules_are_parsers
+    refute_empty codes('grammar G { pub rule x[item] = item }; fn f() { print(G.x.parse("a")) }')
+    assert_empty codes(%q{grammar G { pub rule x = any else recover(';', "bad", "v") }})
+  end
+
+  def test_qualified_type_requires_an_import
+    assert_equal ["E0201"], codes("fn f(x: missing.Int) -> Int { x }")
+    assert_equal ["E0201"], codes("fn f(x: missing.List[Int]) { print(x) }")
+  end
+
   def test_examples
     %w[hello tour calc_ast json].each do |name|
       assert_empty check(File.read("#{__dir__}/fixtures/ok/#{name}.ori")).map(&:render)
@@ -73,6 +89,7 @@ class TestTypes < Minitest::Test
     refute_empty codes('grammar G { rule n: String = any }; fn f() { print(G.n) }')
     refute_empty codes('grammar G { pub rule n = any }; fn f() { let x: Int = G.n.parse("n").unwrap() }')
   end
+
   def test_qualified_variants
     src = "enum E { A(Int) }; fn f() -> Int { match E.A(1) { E.A(n) => n } }"
     assert_empty codes(src)

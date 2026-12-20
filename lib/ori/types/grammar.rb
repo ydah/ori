@@ -87,7 +87,7 @@ module Ori
           t = peg(n[0], params)
           args = items(n[2])
           if n[1].value == "recover"
-            infer(args[0], STRING) if args[0] && args[0].type != :ident
+            infer(args[0], STRING) if args[0] && !%i[ident char].include?(args[0].type)
             infer(args[1], STRING) if args[1]
             infer(args[2], t) if args[2]
           elsif args.first
