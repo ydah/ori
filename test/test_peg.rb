@@ -32,11 +32,13 @@ class TestPEG < Minitest::Test
 
   def test_regular_expressions_must_run_in_linear_time
     {
-      '(a)\\1' => "a backreference", '(?<x>a)\\k<x>' => "a backreference", 'a(?=b)' => "lookahead",
-      'a(?!b)' => "lookahead", '(?<=a)b' => "lookbehind", '(?>a+)' => "an atomic group", 'a*+' => "a possessive quantifier"
-    }.each do |regex, feature|
+      '(a)\\1' => "backreferences are not supported", '(?<x>a)\\k<x>' => "\\k is not supported",
+      'a(?=b)' => "lookaround is not supported; use &e or !e", '(?<=a)b' => "lookaround is not supported; use &e or !e",
+      '(?>a+)' => "atomic groups are not supported", 'a*+' => "possessive quantifiers are not supported",
+      '(?i)a' => "inline options and other (? groups are not supported"
+    }.each do |regex, message|
       messages = grammar("pub rule start = re\"#{regex}\"").diagnostics.select { _1.code == "E0430" }.map(&:message)
-      assert_equal ["#{feature} cannot be used in a grammar's regular expression; use &e or !e for lookahead"], messages, regex
+      assert_equal ["unsupported regular expression: #{message}"], messages, regex
     end
     ['[a-z]+', '\\++', 'a*?b', '[(?=]x', '(?<name>a)', '(?:a|b){2,3}', '\\\\1', '[[:alpha:]]+'].each do |regex|
       assert_empty grammar("pub rule start = re\"#{regex}\"").diagnostics.select { _1.code == "E0430" }, regex

@@ -320,6 +320,12 @@ module Ori
 
       def trace(_text) = raise(Interp::RuntimeError, "trace is not available for a grammar with @backend(lr)")
 
+      # The LR backend parses the whole text again after an edit.
+      def reparse(tree, range, replacement)
+        text = tree.text
+        parse_tree(text.byteslice(0, range.begin) + replacement + text.byteslice(range.end..))
+      end
+
       # The state the parser is in when it fails on the last token of a sentence, or nil
       def error_state(tokens)
         stack = [0]
@@ -605,10 +611,9 @@ module Ori
           [text, pos + text.bytesize]
         when :token then @session.probe { @session.apply(name, pos, [], false) }
         when :regex
-          scanner = (@scanner ||= StringScanner.new(@text))
-          scanner.pos = pos
-          value = scanner.scan(@regexes[name] ||= Regexp.new(name.delete_prefix("re").undump))
-          value && !value.empty? ? [value, scanner.pos] : nil
+          pattern = @regexes[name] ||= PEG::Pattern.compile(name.delete_prefix("re").undump)
+          stop, = pattern.match(@text, pos)
+          stop && stop > pos ? [@text.byteslice(pos...stop), stop] : nil
         end
       end
 

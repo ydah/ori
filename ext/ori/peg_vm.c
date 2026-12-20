@@ -9,6 +9,15 @@ static void truncate_events(VALUE events, long len) {
 
 static VALUE peg_run(VALUE native, VALUE run, VALUE program, VALUE start, VALUE outer);
 
+/* Widens the input the innermost memoized rule has read, for incremental parsing. A literal reads
+   one byte past its end, as a conservative bound shared with the Ruby machine. */
+static void examine(VALUE run, long hi) {
+  static ID id_hi;
+  if (!id_hi) id_hi = rb_intern("@hi");
+  VALUE current = rb_ivar_get(run, id_hi);
+  if (FIXNUM_P(current) && FIX2LONG(current) < hi) rb_ivar_set(run, id_hi, LONG2NUM(hi));
+}
+
 /* Each byte indexes its operand at the same offset. A program returns [value, end] or nil.
    steps counts the instructions it dispatched. */
 static VALUE peg_exec(VALUE native, VALUE run, VALUE program, VALUE start, VALUE outer, long *steps) {
@@ -62,6 +71,7 @@ static VALUE peg_exec(VALUE native, VALUE run, VALUE program, VALUE start, VALUE
     case 'L': {
       Check_Type(arg, T_STRING);
       long offset = NUM2LONG(pos), n = RSTRING_LEN(arg);
+      examine(run, offset + n + 1);
       if (offset >= 0 && offset <= RSTRING_LEN(text) - n &&
           memcmp(RSTRING_PTR(text) + offset, RSTRING_PTR(arg), n) == 0) {
         if (!NIL_P(events))

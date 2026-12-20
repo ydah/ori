@@ -11,7 +11,7 @@ append_cflags("-std=c11")
 append_cflags("-fvisibility=hidden")
 append_cflags("-Wall")
 
-$srcs = %w[ast.c lexer.c ori_ext.c parser.c peg_vm.c vm.c]
+$srcs = %w[ast.c lexer.c ori_ext.c parser.c peg_vm.c regex.c regex_rb.c vm.c]
 create_makefile("ori/ori_ext")
 
 # Disable GNU make's implicit rule for generating .c files from .y files.

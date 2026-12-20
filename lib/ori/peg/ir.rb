@@ -21,11 +21,22 @@ module Ori
       # Whether a failed parse can be repeated with automatic recovery
       def recovers? = !@auto.empty?
 
+      # Whether a parse can reuse memo entries after an edit
+      def incremental? = @incremental
+
+      def self.position_free?(node)
+        return true unless node.is_a?(AST::Node)
+        return false if node.type == :magic && node.value == "span"
+        return false if node.type == :peg_ref && %w[indent align].include?(node[0].value)
+        node.children.all? { position_free?(_1) }
+      end
+
       def initialize(analysis)
         @regexes = analysis.regexes
         @analysis = analysis
         @word = analysis.word_pattern
         @auto = analysis.auto_labels
+        @incremental = analysis.rules.values.all? { IR.position_free?(_1) }
         @coverage = PEG.coverage
         @skip = compile(analysis.skip) if analysis.skip
         @rules = analysis.rules.transform_values do |rule|

@@ -63,6 +63,7 @@ module Ori
               next
             end
           when "L"
+            run.examine(pos, pos + arg.bytesize + 1)
             if text.byteslice(pos, arg.bytesize) == arg
               events&.push([:token, arg, arg.bytesize])
               value = arg

@@ -78,9 +78,9 @@ module Ori
 
       def parse(text) = parse_source(Source.new(text))
 
-      def session(source, *trace, tree: false)
+      def session(source, *trace, tree: false, memo: nil)
         limits = Limits.for(source.text.bytesize, **options.fetch(:limits, {}))
-        Session.new(ir, source, interp, *trace, tree: tree, limits: limits, reference: options.fetch(:reference, false))
+        Session.new(ir, source, interp, *trace, tree: tree, limits: limits, reference: options.fetch(:reference, false), memo: memo)
       end
 
       def parse_source(source)
@@ -100,11 +100,38 @@ module Ori
         Interp::Tuple.new([option, session.diagnostics])
       end
 
-      def parse_tree(text)
-        session = session(Source.new(text), tree: true)
+      def parse_tree(text, memo: nil, shared: nil)
+        session = session(Source.new(text), tree: true, memo: memo || (ir.incremental? ? {} : nil))
         value = session.parse(name)
-        root = CST::Builder.build(session.events, text, name)
-        CST::Tree.new(root, session.diagnostics, value && Interp::Variant.new("Some", [value.first]) || Interp::Variant.new("None", []), self)
+        builder = CST::Builder.new(text, shared)
+        root = builder.build(session.events, name)
+        value = value ? Interp::Variant.new("Some", [value.first]) : Interp::Variant.new("None", [])
+        CST::Tree.new(root, session.diagnostics, value, self, { memo: session.memo, shared: builder.shared, reused: session.reused })
+      end
+
+      # Dubroy and Warth's incremental parsing: memo entries that read none of the edited bytes stay,
+      # moved by the change in length, and the parse from the root reuses them. Layout constraints
+      # read columns before their position, and actions that use @span hold positions, so grammars
+      # with either are parsed again in full.
+      def reparse(tree, range, replacement)
+        text = tree.text
+        edited = text.byteslice(0, range.begin) + replacement + text.byteslice(range.end..)
+        return parse_tree(edited) unless ir.incremental? && tree.state
+        delta = replacement.bytesize - (range.end - range.begin)
+        memo = {}
+        tree.state[:memo].each do |key, entry|
+          match, errors, events, lo, hi, farthest, expected = entry
+          next unless lo && errors.empty?
+          if hi <= range.begin
+            memo[key] = entry
+          elsif lo >= range.end && (lo > range.begin || range.begin == range.end)
+            moved = key.dup
+            moved[1] += delta
+            memo[moved] = [match && [match[0], match[1] + delta], errors, events, lo + delta, hi + delta,
+                           farthest.negative? ? farthest : farthest + delta, expected]
+          end
+        end
+        parse_tree(edited, memo: memo, shared: tree.state[:shared])
       end
 
       def trace(text)

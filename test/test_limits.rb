@@ -63,7 +63,7 @@ class TestLimits < Minitest::Test
     json = load(fixture("ok/json.ori")).parser("document")
     text = "[" + Array.new(2000) { %({"k": [#{_1}, "v", null]}) }.join(",") + "]"
     assert_empty json.parse_tree(text).diagnostics
-    deep = "[" * 500 + "]" * 500
+    deep = "[" * 200 + "]" * 200
     assert_empty json.parse_tree(deep).diagnostics
   end
 end

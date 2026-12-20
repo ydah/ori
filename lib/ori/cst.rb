@@ -53,14 +53,14 @@ module Ori
       alias to_s inspect
     end
 
-    Tree = Data.define(:root, :diagnostics, :value, :parser) do
+    # state: what the parser keeps for the next edit (memo table and shared green nodes)
+    Tree = Data.define(:root, :diagnostics, :value, :parser, :state) do
+      def initialize(root:, diagnostics:, value:, parser:, state: nil) = super
+
       def text = root.text
 
-      # ponytail: reparses the whole text; reuse unchanged subtrees once incremental parsing lands
-      def edit(range, replacement)
-        text = root.text
-        parser.parse_tree(text.byteslice(0, range.begin) + replacement + text.byteslice(range.end..))
-      end
+      # A new tree for the text with range (in bytes) replaced; the parser reuses what it can.
+      def edit(range, replacement) = parser.reparse(self, range, replacement)
     end
 
     # Builds the tree from the event stream of a parse:
@@ -71,15 +71,19 @@ module Ori
       # fresh: no token or node has been added yet, only leading trivia
       Draft = Struct.new(:kind, :children, :fresh)
 
-      def self.build(events, text, kind) = new(text).build(events, kind)
+      def self.build(events, text, kind, shared = nil) = new(text, shared).build(events, kind)
 
-      def initialize(text)
+      # shared: the tables of an earlier build, so equal subtrees stay the same objects across edits
+      def initialize(text, shared = nil)
         @text = text
-        @tokens = {}
-        @nodes = {}
+        @tokens, @nodes = shared || [{}, {}]
       end
 
-      def build(events, kind)
+      def shared = [@tokens, @nodes]
+
+      def build(events, kind) = Syntax.new(green(draft(events, kind)), nil, 0)
+
+      def draft(events, kind)
         top = Draft.new(kind, [], true)
         stack = [top]
         pending = []
@@ -134,7 +138,7 @@ module Ori
         top.children.concat(pending)
         top = top.children.first if top.children.one? && top.children.first.is_a?(Draft) && top.children.first.kind == kind
         top.children << Draft.new("ERROR", [token("skipped", pos, @text.bytesize - pos)], false) if pos < @text.bytesize
-        Syntax.new(green(top), nil, 0)
+        top
       end
 
       private

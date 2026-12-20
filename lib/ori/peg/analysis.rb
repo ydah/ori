@@ -2,6 +2,16 @@
 
 module Ori
   module PEG
+    # A grammar's regular expression, run by the linear-time engine in ext/ori/regex.c
+    Pattern = Data.define(:source, :native) do
+      def self.compile(source) = new(source, Native.regex_new(source))
+
+      # [end or nil, lo, hi], where lo...hi is the input the match read
+      def match(text, pos) = Native.regex_match(native, text, pos)
+
+      def empty? = !match("", 0)[0].nil?
+    end
+
     class Analysis
       LAYOUT = %w[indent align].freeze
       BUILTINS = (%w[any eof] + LAYOUT).freeze
@@ -112,16 +122,9 @@ module Ori
           arguments.each { inspect_expression(_1, name, params) }
         when :peg_regex
           begin
-            regex = Regexp.new(node[0].value)
-            # ponytail: matching still runs on the host engine, which Regexp.linear_time? shows is not
-            # linear for every regular language (bounded repeats); the C runtime brings its own automaton.
-            if (feature = nonlinear_feature(node[0].value))
-              report("E0430", node, "#{feature} cannot be used in a grammar's regular expression; use &e or !e for lookahead")
-            else
-              @regexes[node] = regex
-            end
-          rescue RegexpError => e
-            report("E0430", node, "invalid regular expression: #{e.message}")
+            @regexes[node] = Pattern.compile(node[0].value)
+          rescue ArgumentError => e
+            report("E0430", node, "unsupported regular expression: #{e.message}")
           end
         when :peg_else
           kind = node[1].value
@@ -144,50 +147,6 @@ module Ori
         when :peg_star, :peg_plus, :peg_opt, :peg_and, :peg_not
           inspect_expression(node[0], name, params, labels)
         end
-      end
-
-      # Regular expressions must run in time linear in the input, so the features that need
-      # backtracking are refused.
-      def nonlinear_feature(source)
-        chars = source.chars
-        depth = 0
-        quantified = false
-        i = 0
-        while i < chars.size
-          c = chars[i]
-          if c == "\\"
-            nxt = chars[i + 1]
-            return "a backreference" if depth.zero? && (nxt&.match?(/[1-9]/) || (nxt == "k" && %w[< '].include?(chars[i + 2])))
-            return "the anchor \\#{nxt}" if depth.zero? && %w[G K].include?(nxt)
-            quantified = false
-            i += 2
-            next
-          end
-          if depth.positive?
-            depth -= 1 if c == "]"
-            depth += 1 if c == "["
-          elsif c == "["
-            depth = 1
-            i += 1 if chars[i + 1] == "^"
-            i += 1 if chars[i + 1] == "]"
-          elsif c == "(" && chars[i + 1] == "?"
-            case chars[i + 2]
-            when "=", "!" then return "lookahead"
-            when ">" then return "an atomic group"
-            when "~" then return "the absent operator"
-            when "(" then return "a conditional"
-            when "<" then return "lookbehind" if %w[= !].include?(chars[i + 3])
-            end
-          elsif "*+?}".include?(c)
-            return "a possessive quantifier" if quantified && c == "+"
-            quantified = c != "?" || !quantified
-            i += 1
-            next
-          end
-          quantified = false
-          i += 1
-        end
-        nil
       end
 
       # PEG commits to the first alternative that matches, so a later alternative never runs when an
@@ -228,12 +187,12 @@ module Ori
         item = alt && alt[0].children.one? ? alt[0][0] : nil
         item = item[1] if item&.type == :peg_label
         if item&.type == :peg_regex
-          @word_pattern = Regexp.new(item[0].value)
+          @word_pattern = Pattern.compile(item[0].value)
           return Regexp.new("\\A(?:#{item[0].value})\\z")
         end
         report("E0408", rule[2], "a rule marked `@word` must consist of one regular expression")
         nil
-      rescue RegexpError
+      rescue RegexpError, ArgumentError
         nil
       end
 
@@ -436,7 +395,7 @@ module Ori
           end
           First.new(node.type != :peg_plus || child.nullable, child.names)
         when :peg_lit then node[0].value.empty? ? EMPTY : TERMINAL
-        when :peg_regex then @regexes[node]&.match?("") ? EMPTY : TERMINAL
+        when :peg_regex then @regexes[node]&.empty? ? EMPTY : TERMINAL
         when :peg_empty, :peg_cut then EMPTY
         else TERMINAL
         end

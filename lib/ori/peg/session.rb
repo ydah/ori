@@ -15,16 +15,22 @@ module Ori
     end
 
     class Session
-      attr_reader :text, :diagnostics, :events, :steps
+      attr_reader :text, :diagnostics, :events, :steps, :reused
+
+      # The memo table of the first attempt, which an edit can carry into the next parse
+      def memo = @first_memo || @memo
 
       # With tree: true the session also records events for the lossless syntax tree.
       # reference: true runs the Ruby machine instead of the C one.
-      def initialize(ir, source, interp, trace = nil, tree: false, limits: nil, reference: false)
+      # memo: entries carried over from the parse before an edit; every rule is then memoized
+      def initialize(ir, source, interp, trace = nil, tree: false, limits: nil, reference: false, memo: nil)
         @events = tree ? [] : nil
         @vm = reference ? ReferenceVM : Native
         @limits = limits || Limits.for(source.text.bytesize)
         @steps = 0
         @depth = 0
+        # The input read since the innermost memoized rule started, for incremental parsing
+        @lo = @hi = 0
         @deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + @limits.time if @limits.time
         @ir = ir
         @source = source
@@ -35,7 +41,9 @@ module Ori
         @diagnostics = []
         @farthest = -1
         @expected = []
-        @memo = {}
+        @memo = memo || {}
+        @memo_all = !memo.nil?
+        @reused = 0
         # Columns required by enclosing indent[...] blocks, innermost last, with where each block starts
         @layout = []
       end
@@ -45,6 +53,7 @@ module Ori
         match = attempt(name)
         return match if @diagnostics.empty? || !@ir.recovers? || @recovering || @stopped
         first = [match, @diagnostics, @events]
+        @first_memo = @memo
         @recovering = true
         @memo, @diagnostics, @layout, @farthest, @expected = {}, [], [], -1, []
         @events = [] if @events
@@ -101,12 +110,15 @@ module Ori
       def enter(name, pos, args, skipping)
         @trace << "#{name} @#{pos}" if @trace
         return character(nil, pos) if name == "any"
-        return pos == @text.bytesize ? [nil, pos] : expected(pos, "end of input") if name == "eof"
+        if name == "eof"
+          examine(pos, pos + 1)
+          return pos == @text.bytesize ? [nil, pos] : expected(pos, "end of input")
+        end
         return layout(name, pos, args.first, skipping) if name == "indent" || name == "align"
 
         rule = @ir.rules.fetch(name)
         frame = IR::Frame.new(rule.params.zip(args).to_h, skipping && !rule.token, {})
-        return run_rule(rule, pos, frame) { memoized(name, rule, pos, args, skipping, frame) } if rule.memo
+        return run_rule(rule, pos, frame) { memoized(name, rule, pos, args, skipping, frame) } if rule.memo || @memo_all
         run_rule(rule, pos, frame) { @vm.peg_run(self, rule.body, pos, frame) }
       end
 
@@ -133,12 +145,18 @@ module Ori
       def memoized(name, rule, pos, args, skipping, frame)
         key = [name, pos, args, skipping, @probing, @layout.last]
         if @memo.key?(key)
-          match, errors, events = @memo[key]
+          match, errors, events, lo, hi, farthest, expected = @memo[key]
           @diagnostics.concat(errors)
           @events&.concat(events)
+          examine(lo, hi) if lo
+          expected&.each { expected(farthest, _1) }
+          @reused += 1
           return match
         end
 
+        outer = [@lo, @hi, @farthest, @expected]
+        @lo = @hi = pos
+        @farthest, @expected = -1, []
         # A recursive call at this position sees the longest successful prefix so far.
         seed = nil
         errors = []
@@ -156,11 +174,20 @@ module Ori
           events = recorded
           break unless rule.recursive
         end
-        @memo[key] = [seed, errors, events]
+        # The farthest failure inside the rule is part of its result, for the error message.
+        @memo[key] = [seed, errors, events, @lo, @hi, @farthest, @expected.dup]
         limit!("E0902", "the parse stored more than #{@limits.memo} memo entries", pos) if @memo.size > @limits.memo
         @diagnostics.concat(errors)
         @events&.concat(events) if seed
         seed
+      ensure
+        if outer
+          inner = [@farthest, @expected]
+          @lo = [outer[0], @lo].min
+          @hi = [outer[1], @hi].max
+          @farthest, @expected = outer[2], outer[3]
+          inner[1].each { expected(inner[0], _1) }
+        end
       end
 
       # indent[e]: every line of e starts at the same column, right of the line that opens the block.
@@ -371,21 +398,25 @@ module Ori
           in :eof then at >= @text.bytesize
           in String then @text.byteslice(at, start.bytesize) == start
           in [:rule, name] then probe { apply(name, at, [], false) }
-          in [:regex, regex]
-            @scanner.pos = at
-            @scanner.match?(regex)
+          in [:regex, pattern] then !pattern.match(@text, at)[0].nil?
           end
         end
       end
 
       def next_char(pos) = pos + (@text.byteslice(pos, 4).force_encoding(Encoding::UTF_8).scrub[0] || " ").bytesize
 
-      def scan(regex, pos)
-        @scanner.pos = pos
-        value = @scanner.scan(regex)
-        return expected(pos, regex.source) unless value
-        @events << [:token, "regex", @scanner.pos - pos] if @events
-        [value, @scanner.pos]
+      def scan(pattern, pos)
+        stop, lo, hi = pattern.match(@text, pos)
+        examine(lo, hi)
+        return expected(pos, pattern.source) unless stop
+        @events << [:token, "regex", stop - pos] if @events
+        [@text.byteslice(pos...stop), stop]
+      end
+
+      # Widen the input that the innermost memoized rule depends on.
+      def examine(lo, hi)
+        @lo = lo if lo < @lo
+        @hi = hi if hi > @hi
       end
 
       def cover(site)
@@ -393,10 +424,11 @@ module Ori
       end
 
       def keyword(literal, pos)
+        examine(pos, pos + literal.bytesize + 1)
         if @text.byteslice(pos, literal.bytesize) == literal
-          @scanner.pos = pos
-          length = @scanner.match?(@ir.word)
-          unless length && length > literal.bytesize
+          stop, lo, hi = @ir.word.match(@text, pos)
+          examine(lo, hi)
+          unless stop && stop - pos > literal.bytesize
             @events << [:token, literal, literal.bytesize] if @events
             return [literal, pos + literal.bytesize]
           end
@@ -405,6 +437,7 @@ module Ori
       end
 
       def character(range, pos)
+        examine(pos, pos + 5)
         @scanner.pos = pos
         value = @scanner.getch
         if value && (!range || range.cover?(value))
