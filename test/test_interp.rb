@@ -106,6 +106,36 @@ class TestRuntime < Minitest::Test
     ORI
   end
 
+  def test_source_equality
+    assert_equal "true false false\n", execute(<<~ORI)
+      fn main() {
+        let src = Source("a", "b")
+        print(src == Source("a", "b"), src == Source("c", "b"), src == Source("a", "c"))
+      }
+    ORI
+  end
+
+  def test_source_map_keys
+    assert_equal "Some(1) None None\n", execute(<<~ORI)
+      fn main() {
+        let entries = [Source("a", "b"): 1]
+        print(entries.get(Source("a", "b")), entries.get(Source("c", "b")), entries.get(Source("a", "c")))
+      }
+    ORI
+  end
+
+  def test_source_does_not_expose_mutable_key_fields
+    path = +"a"
+    text = +"b"
+    src = Ori::Source.new(text, path: path)
+    path.replace("c")
+    text.replace("d")
+    assert_equal "a", src.path
+    assert_equal "b", src.text
+    assert_predicate src.path, :frozen?
+    assert_predicate src.text, :frozen?
+  end
+
   def test_test_declarations
     result = parse(<<~ORI)
       test "snapshot" { assert_snapshot([1]) }
