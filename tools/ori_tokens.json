@@ -1,0 +1,14 @@
+{
+  "LIDENT": ["x", "item", "count"],
+  "UIDENT": ["Int", "Point", "Some"],
+  "AT_IDENT": ["@text", "@span"],
+  "INT": ["0", "42", "0xff"],
+  "FLOAT": "1.25",
+  "STRING": "\"abc\"",
+  "CHAR": "'a'",
+  "REGEX": "re\"[a-z]+\"",
+  "STR_HEAD": "\"head ${",
+  "STR_MID": "} and ${",
+  "STR_TAIL": "} tail\"",
+  "NL": "\\n"
+}
