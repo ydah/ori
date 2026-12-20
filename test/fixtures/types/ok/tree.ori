@@ -1,0 +1,17 @@
+enum Tree[T] { Leaf(T), Node(Tree[T], Tree[T]) }
+type Numbers = Tree[Int]
+
+fn sum(t: Numbers) -> Int {
+  match t {
+    Leaf(n) => n
+    Node(l, r) => sum(l) + sum(r)
+  }
+}
+fn apply[A, B](x: A, f: fn(A) -> B) -> B { f(x) }
+
+fn main() {
+  let t = Node(Leaf(1), Leaf(2))
+  let x: Int = apply(t, fn(y) => sum(y))
+  let s: String = apply("x", fn(y) => y + "y")
+  print(x, s)
+}

@@ -1,0 +1,6 @@
+fn bad(x: Bool) -> Int {
+  let n: Int = "hello"
+  let n = 2
+  print(unknown)
+  match x { true => n }
+}

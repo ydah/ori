@@ -1,0 +1,190 @@
+# frozen_string_literal: true
+
+require_relative "type"
+require_relative "expressions"
+require_relative "builtins"
+require_relative "patterns"
+require_relative "grammar"
+
+module Ori
+  module Types
+    class Checker
+      include Unification
+      include Expressions
+      include Builtins
+      include Patterns
+      include Grammar
+
+      ARITY = { "List" => 1, "Map" => 2, "Result" => 2, "Option" => 1, "Parser" => 1,
+                **%w[Int Float Bool Char String Span Source Diagnostic ParseError].to_h { [_1, 0] } }.freeze
+
+      def initialize(source)
+        @source = source
+        @diagnostics = []
+        @scopes = [{}]
+        @arities = ARITY.dup
+        @aliases = {}
+        @methods = {}
+        @fields = {}
+        @constructors = {}
+        @signatures = {}
+        @grammars = {}
+        @loop_depth = 0
+        @params = {}
+        builtins
+      end
+
+      def check(ast)
+        decls = ast.children.map { _1.type == :pub ? _1[0] : _1 }
+        decls.reject! do |d|
+          next false unless %i[type_decl enum_decl struct_decl].include?(d.type)
+          name = d[0].value
+          next duplicate(d[0]) if @arities.key?(name)
+          @arities[name] = items(d[1]).size
+          @aliases[name] = d if d.type == :type_decl
+          false
+        end
+
+        decls.each do |d|
+          case d.type
+          when :struct_decl, :enum_decl then data_type(d)
+          when :type_decl then annotation(d[2], parameters(d))
+          when :grammar_decl then declare_grammar(d)
+          end
+        end
+        decls.each { declare_fn(_1) if _1.type == :fn_decl }
+        decls.each { infer(_1) if _1.type == :let }
+        decls.each { check_grammar(_1) if _1.type == :grammar_decl }
+        decls.each do |d|
+          case d.type
+          when :fn_decl then check_fn(d)
+          when :test_decl then function(:test) { infer(d[1]) }
+          end
+        end
+        @diagnostics
+      end
+
+      private
+
+      def items(node) = node&.children || []
+
+      def error(node, message, code = "E0301")
+        @diagnostics << Diagnostic.new(code: code, message: message, loc: node.loc, source: @source)
+        ERROR
+      end
+
+      def duplicate(node) = error(node, "`#{node.value}` is already defined", "E0202")
+      def undefined(node) = error(node, "undefined name `#{node.value}`", "E0201")
+
+      def scope
+        @scopes.push({})
+        yield
+      ensure
+        @scopes.pop
+      end
+
+      def function(ret)
+        old = [@return, @loop_depth]
+        @return, @loop_depth = ret, 0
+        scope { yield }
+      ensure
+        @return, @loop_depth = old
+      end
+
+      def define(node, t, mutable: false)
+        duplicate(node) if @scopes.last.key?(node.value)
+        @scopes.last[node.value] = Binding.new(t, mutable)
+      end
+
+      def lookup(name)
+        @scopes.reverse_each { |scope| return scope[name] if scope.key?(name) }
+        nil
+      end
+
+      def parameters(d)
+        vars = {}
+        items(d[1]).each do |id|
+          duplicate(id) if vars.key?(id.value)
+          vars[id.value] = Variable.new(id.value)
+        end
+        vars
+      end
+
+      def annotation(n, params = @params, seen = [])
+        case n.type
+        when :type_tuple then return type("Tuple", *items(n[0]).map { annotation(_1, params, seen) })
+        when :type_fn then return fn(*items(n[0]).map { annotation(_1, params, seen) }, annotation(n[1], params, seen))
+        end
+        id = n.type == :type_app ? n[0][0] : n[0]
+        name = id.value
+        return params[name] if params.key?(name) && n.type == :type_name
+        args = n.type == :type_app ? items(n[1]).map { annotation(_1, params, seen) } : []
+        return undefined(id) unless @arities.key?(name)
+        return error(n, "wrong number of type arguments for #{name}") unless args.size == @arities[name]
+        return type(name, *args) unless (decl = @aliases[name])
+        return error(n, "cyclic type alias `#{name}`") if seen.include?(name)
+        annotation(decl[2], items(decl[1]).map(&:value).zip(args).to_h, seen + [name])
+      end
+
+      def data_type(d)
+        name = d[0].value
+        vars = parameters(d)
+        t = type(name, *vars.values)
+        @constructors[name] = {}
+        struct = d.type == :struct_decl
+        (struct ? [d] : items(d[2])).each do |variant|
+          fields = items(struct ? d[2] : variant[1])
+          labels = fields.map { _1[0]&.value }
+          fields.each_with_index { |f, i| duplicate(f[0]) if f[0] && labels.index(labels[i]) != i }
+          values = fields.map { annotation(_1[1], vars) }
+          @fields[name] = [vars.values, labels.zip(values).to_h] if struct
+          ctor = !struct && values.empty? ? t : fn(*values, t, labels: labels)
+          @constructors[name][variant[0].value] = Scheme.new(vars.values, ctor)
+          define(variant[0], @constructors[name][variant[0].value])
+        end
+      end
+
+      def declare_fn(d)
+        vars = parameters(d)
+        method = d[0].type == :method_name
+        receiver = d[0][0].value if method
+        undefined(d[0][0]) if method && !@arities.key?(receiver)
+        params = items(d[2])
+        args = params.map.with_index do |p, i|
+          if p[1]
+            annotation(p[1], vars)
+          elsif method && i.zero? && p[0].value == "self"
+            arity = @arities.fetch(receiver, 0)
+            if vars.size < arity
+              error(p, "#{receiver} requires type arguments")
+            else
+              type(receiver, *vars.values.take(arity))
+            end
+          else
+            error(p, "`#{p[0].value}` requires a type annotation")
+          end
+        end
+        ret = d[3] ? annotation(d[3], vars) : UNIT
+        sig = fn(*args, ret, labels: params.map { _1[0].value })
+        @signatures[d] = [vars, sig]
+        scheme = Scheme.new(vars.values, sig)
+        return define(d[0], scheme) unless method
+        key = [receiver, d[0][1].value]
+        duplicate(d[0][1]) if @methods.key?(key) || @fields.dig(receiver, 1, key.last)
+        unless params.any? && params.first[0].value == "self" && args.first.name == receiver
+          return error(d[0], "the first parameter of a method must be `self`")
+        end
+        @methods[key] = scheme
+      end
+
+      def check_fn(d)
+        @params, sig = @signatures[d]
+        function(sig.args.last) do
+          items(d[2]).zip(sig.args) { |p, t| define(p[0], t) }
+          infer(d[4], @return)
+        end
+        @params = {}
+      end
+    end
+  end
+end

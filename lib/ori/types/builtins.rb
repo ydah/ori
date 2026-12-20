@@ -1,0 +1,105 @@
+# frozen_string_literal: true
+
+module Ori
+  module Types
+    module Builtins
+      include Unification
+      private
+
+      def builtins
+        a, b = Variable.new, Variable.new
+        @constructors["Option"] = {
+          "Some" => Scheme.new([a], fn(a, option(a))),
+          "None" => Scheme.new([a], option(a))
+        }
+        @constructors["Result"] = {
+          "Ok" => Scheme.new([a, b], fn(a, result(a, b))),
+          "Err" => Scheme.new([a, b], fn(b, result(a, b)))
+        }
+        builtin = {
+          "String" => type("StringType"),
+          "Source" => fn(STRING, STRING, SOURCE, labels: %w[path text]),
+          "Span" => fn(INT, INT, SPAN, labels: %w[start end]),
+          "print" => fn(a, UNIT), "eprint" => fn(a, UNIT), "panic" => fn(STRING, NEVER),
+          "abs" => fn(INT, INT), "assert" => fn(BOOL, UNIT), "assert_eq" => fn(a, a, UNIT),
+          "assert_snapshot" => fn(a, UNIT)
+        }
+        builtin.each { |name, t| @scopes.last[name] = Binding.new(Scheme.new([a], t), false) }
+        @constructors.each_value do |ctors|
+          ctors.each { |name, scheme| @scopes.last[name] = Binding.new(scheme, false) }
+        end
+      end
+
+      def qualified_constructor(owner, id)
+        prefix = owner.rpartition("::").first
+        key = prefix.empty? || id.include?("::") ? id : "#{prefix}::#{id}"
+        @constructors.dig(owner, key)
+      end
+
+      def member(node, count = nil)
+        name = node[1].value
+        if node[0].type == :const && node[1].type == :const && (ctor = qualified_constructor(node[0].value, name))
+          return ctor.instantiate
+        end
+        t = infer(node[0])
+        return ERROR if t == ERROR
+        if (rules = @grammars[t.name])
+          rule = rules[name]
+          return error(node, "rule `#{name}` is not public", "E0201") unless rule&.public
+          return type("Parser", rule.ret)
+        end
+        if (fields = @fields[t.name]) && (field = fields.last[name])
+          return field.substitute(fields.first.zip(t.args).to_h)
+        end
+        if (method = @methods[[t.name, name]])
+          sig = method.instantiate
+          unify(node, sig.args.first, t)
+          return sig.with(args: sig.args.drop(1), labels: sig.labels.drop(1))
+        end
+        builtin_member(t, name, count) || error(node[1], "#{t} has no member `#{name}`", "E0201")
+      end
+
+      def builtin_member(t, name, count)
+        return unless t.is_a?(Type)
+        a, b = t.args
+        x = Variable.new
+        case t.name
+        when "StringType" then fn(INT, STRING) if name == "from_code"
+        when "String"
+          radix = count == 1 ? [INT] : []
+          { "len" => fn(INT), "slice" => fn(INT, INT, STRING), "split" => fn(STRING, list(STRING)),
+            "join" => fn(list(STRING), STRING), "chars" => fn(list(CHAR)), "starts_with" => fn(STRING, BOOL),
+            "to_int" => fn(*radix, INT), "to_int_checked" => fn(*radix, result(INT, STRING)),
+            "to_float" => fn(FLOAT) }[name]
+        when "List"
+          if name == "join" && [nil, "String", "Char"].include?(a.resolve.name)
+            return count == 1 ? fn(STRING, STRING) : fn(STRING)
+          end
+          { "len" => fn(INT), "is_empty" => fn(BOOL), "map" => fn(fn(a, x), list(x)),
+            "filter" => fn(fn(a, BOOL), t), "fold" => fn(x, fn(x, a, x), x),
+            "get" => fn(INT, option(a)) }[name]
+        when "Map"
+          { "len" => fn(INT), "keys" => fn(list(a)), "values" => fn(list(b)),
+            "insert" => fn(a, b, t), "remove" => fn(a, t), "get" => fn(a, option(b)) }[name]
+        when "Result", "Option"
+          mapped = b ? result(x, b) : option(x)
+          return fn(b) if b && name == "unwrap_err"
+          { "unwrap" => fn(a), "unwrap_or" => fn(a, a), "map" => fn(fn(a, x), mapped),
+            "and_then" => fn(fn(a, mapped), mapped) }[name]
+        when "Source"
+          { "path" => STRING, "text" => STRING, "slice" => fn(SPAN, STRING),
+            "line_col" => fn(INT, type("Tuple", INT, INT)) }[name]
+        when "Span" then INT if %w[start end].include?(name)
+        when "Parser"
+          { "parse" => fn(STRING, result(a, PARSE_ERROR)), "parse_source" => fn(SOURCE, result(a, PARSE_ERROR)),
+            "parse_partial" => fn(STRING, type("Tuple", option(a), list(DIAGNOSTIC))), "trace" => fn(STRING, STRING) }[name]
+        when "ParseError"
+          { "diagnostics" => list(DIAGNOSTIC), "render" => fn(STRING) }[name]
+        when "Diagnostic"
+          { "code" => STRING, "severity" => STRING, "message" => STRING, "span" => SPAN,
+            "labels" => list(type("Tuple", SPAN, STRING)), "notes" => list(STRING), "render" => fn(STRING) }[name]
+        end
+      end
+    end
+  end
+end

@@ -1,0 +1,4 @@
+2:16 E0301 expected Int, got String
+3:7 E0202 `n` is already defined
+4:9 E0201 undefined name `unknown`
+5:3 E0304 missing pattern for `false`
