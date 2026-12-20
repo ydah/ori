@@ -1,0 +1,30 @@
+// A small language whose editor support comes from the grammar's annotations
+pub grammar Mini {
+  skip = (re"[ \t\r\n]+" | comment | doc)*
+
+  @highlight("comment") token comment = "//" !"/" (!'\n' any)*
+  @doc @highlight("comment") token doc = "///" (!'\n' any)*
+  @highlight("keyword") token kw_let = "let" !ident_char
+  token ident_char = 'a'..'z' | 'A'..'Z' | '0'..'9' | '_'
+  token ident = re"[A-Za-z_][A-Za-z0-9_]*"
+  @highlight("number") token number = re"[0-9]+"
+
+  @scope @fold pub rule block = "{" stmts:stmt* "}"
+  rule stmt = let_stmt | block | expr_stmt
+  @def(name) @symbol("variable") rule let_stmt = kw_let name:ident "=" value:expr ";"
+  rule expr_stmt = e:expr ";"
+  rule expr = term ("+" term)*
+  rule term = number | variable | "(" expr ")" => "group"
+  @ref(name) @highlight("variable") rule variable = name:ident
+}
+
+// Functions are visible in all of their block, even before their definition
+pub grammar Fns {
+  skip = re"[ \t\r\n]+"*
+  @word token ident = re"[a-z]+"
+
+  @scope pub rule file = item*
+  rule item = fn_decl | call
+  @def(name, "scope") rule fn_decl = "fn" name:ident ";"
+  @ref(name) rule call = name:ident "(" ")" ";"
+}

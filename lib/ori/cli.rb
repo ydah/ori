@@ -17,6 +17,7 @@ module Ori
                                        Run tests in declaration order
         repl [FILE]                    Try expressions and grammars interactively
         lsp                            Start the language server over stdin and stdout
+        lsp FILE RULE                  Serve the language of a grammar's public rule, from its annotations
         grammar check [--strict] [--json] [--emit-y] [--ll1] FILE...
                                        Check grammars as PEGs and, with Lrama, as CFGs
         grammar messages [--update] FILE
@@ -29,6 +30,7 @@ module Ori
         require_relative "lsp"
         return LSP.new.run
       end
+      return grammar_server(*args) if cmd == "lsp" && args.size == 2
       if cmd == "grammar" && args.first == "check"
         require_relative "grammar_check"
         return GrammarCheck.main(args.drop(1))
@@ -94,6 +96,28 @@ module Ori
       problems.each { puts _1 }
       puts "#{file}: #{update ? 'added sentences for' : 'found'} #{problems.size} problem#{problems.size == 1 ? '' : 's'}" unless problems.empty?
       problems.empty? || update ? 0 : 1
+    end
+
+    def grammar_server(path, rule)
+      require_relative "lsp"
+      require_relative "lsp/grammar_server"
+      result = Ori.check(File.read(path, encoding: "UTF-8"), path: path)
+      result.diagnostics.each { warn _1.render }
+      return 1 unless result.success?
+      interp = Interp.new(source: result.source).load(result.ast)
+      grammar = result.ast.children.filter_map do |node|
+        decl = node.decl
+        next unless decl.type == :grammar_decl && decl[1].children.any? { _1.type == :rule_decl && _1[2].value == rule }
+        PEG::Grammar.new(decl, result.source, interp, attributes: node.attributes)
+      end.first
+      unless grammar
+        warn "ori: no grammar in #{path} has a rule named `#{rule}`"
+        return 1
+      end
+      GrammarServer.new(grammar, rule).run
+    rescue Interp::RuntimeError => e
+      warn "ori: #{e.message}"
+      1
     end
 
     def format_file(path, check)
