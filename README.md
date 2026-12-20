@@ -104,8 +104,10 @@ For example, after `import lib as m`, type `m.` to see the names that `lib.ori` 
 Invoke Go to Definition on `hello` in `m.hello()` to open its declaration in `lib.ori`.
 
 Both features support local variables, parameters, types, and grammar rules.
-The server suggests struct fields and methods when it can determine the type from an annotation or a direct constructor call.
-Built-in functions have no source locations to jump to.
+For member completion, the type checker infers the type of the expression to the left of `.`.
+If `users` has type `List[User]`, both `users[0].` and `users.get(0).unwrap().` suggest fields and methods of `User`.
+The suggestions for `users.map(fn(u) => u.name).` depend on the type of `name`.
+The server offers no suggestions when it cannot infer the type. Built-in functions and methods have no source locations to jump to.
 
 Formatting a document in the editor returns a set of edits that produces the same result as `ori fmt`.
 
@@ -162,3 +164,25 @@ The table shows median times in milliseconds, with the minimum and maximum in pa
 
 Median time for parsing and printing JSON fell by about 37% in `warm` mode.
 For JSON with startup included and for both `sum` runs, the timing ranges overlapped and showed no consistent speedup.
+
+### Speed up integer arithmetic
+
+The C virtual machine handles arithmetic and comparisons on small integers. A `for` loop that binds a single variable skips pattern matching on each iteration.
+Ruby handles large integers, multiplication overflow, and division by zero to preserve Ori's 64-bit integer range and the source locations of errors.
+
+We repeated the benchmarks in the same environment before and after these changes.
+The `mixed` workload runs 20,000 iterations of multiplication, addition, remainder, comparison, and conditional subtraction.
+The table shows the median and range of seven runs in milliseconds.
+
+| Workload | Mode | Before `a141095` | After `59bfc49` |
+| --- | --- | ---: | ---: |
+| sum | warm | 45.48 (44.53–47.46) | 35.06 (34.13–36.37) |
+| sum | cli | 96.16 (93.32–100.14) | 86.15 (82.76–96.00) |
+| mixed | warm | 40.80 (40.53–41.12) | 21.86 (21.03–22.28) |
+| mixed | cli | 92.14 (90.21–106.01) | 72.38 (72.11–80.88) |
+| json | warm | 16.36 (15.89–16.86) | 16.20 (15.97–18.13) |
+| json | cli | 69.79 (67.53–73.71) | 69.96 (68.12–76.50) |
+
+In `warm` mode, median execution time fell by about 23% for `sum` and 46% for `mixed`.
+With startup included, median time fell by about 21% for `mixed`. The timing ranges for `sum` overlapped.
+Neither mode showed a clear difference for JSON.
