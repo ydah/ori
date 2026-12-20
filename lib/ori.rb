@@ -12,3 +12,4 @@ require_relative "ori/ori_ext"   # Load the Lrama-generated C parser after ast.r
 require_relative "ori/parser"
 require_relative "ori/interp"
 require_relative "ori/resolve/modules"
+require_relative "ori/peg"
