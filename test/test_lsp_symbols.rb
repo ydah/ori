@@ -74,6 +74,46 @@ class TestLSPSymbols < Minitest::Test
     assert_equal %w[x], visible(code, ["p"], sources: sources).keys
   end
 
+  def test_infers_members_across_generics_chains_and_scopes
+    declarations = "struct P { value: Int }; fn P.copy(self) -> P { self }; fn id[T](x: T) -> T { x }; "
+    [
+      "let p = id(P(1)); p.^value",
+      "[P(1)][0].copy().^value",
+      "[P(1)].map(fn(p) => p.^value)",
+      "match Some(P(1)) { Some(p) => p.^value, None => 0 }",
+      "Some(P(1)).unwrap().^value"
+    ].each do |body|
+      members = visible(declarations + "fn f() { #{body} }", :expression)
+      assert_equal %w[copy value], members.keys.sort
+      assert_equal declarations.index("value"), members["value"].loc.begin
+    end
+  end
+
+  def test_infers_conditional_builtin_members
+    assert_includes visible('fn f() { ["a"].^join() }', :expression), "join"
+    refute_includes visible('fn f() { [1].^join() }', :expression), "join"
+    assert_includes visible('fn f() { "123".to_int_checked().^unwrap() }', :expression), "unwrap_err"
+    refute_includes visible('fn f() { Some(1).^unwrap() }', :expression), "unwrap_err"
+    assert_empty visible('fn f() { missing().^x }', :expression)
+  end
+
+  def test_imported_complex_member_locations
+    source = "pub struct P { x: Int }; pub fn P.get(self) -> Int { self.x }; pub fn make() -> P { P(1) }"
+    code = "import dep as d; struct P { wrong: Int }; fn f() { d.make().^get() }"
+    members = visible(code, :expression, sources: { "/tmp/dep.ori" => source })
+    assert_equal %w[get x], members.keys.sort
+    members.each do |name, entry|
+      assert_equal "/tmp/dep.ori", entry.source.path
+      assert_equal name, entry.source.slice(entry.loc)
+    end
+  end
+
+  def test_uses_recovered_declarations_for_incomplete_buffers
+    source = Ori::Source.new("broken statement; fn f() { print([1].x")
+    members = Ori::LSP::Symbols.new(source, {}).visible(source.text.bytesize - 1, :expression)
+    assert_includes members, "get"
+  end
+
   def test_struct_and_enum
     code = "struct P { x: Int }; fn P.get(self) { self.x }; fn f(p: P) { p.^get() }"
     assert_equal %w[get x], visible(code, ["p"]).keys.sort

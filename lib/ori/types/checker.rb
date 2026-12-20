@@ -42,6 +42,12 @@ module Ori
         @diagnostics
       end
 
+      def receiver_type(ast, offset)
+        @receiver_offset = offset
+        check(ast)
+        @receiver_type&.resolve
+      end
+
       private
 
       def check_declarations(decls)

@@ -138,10 +138,13 @@ module Ori
       word = spans[i]
       return unless word && word.begin <= offset && IDENTIFIER.match?(text.byteslice(word))
 
-      receiver = []
+      receiver = nil
       while i.positive? && text.byteslice(spans[i - 1]) == "."
-        return if i < 2 || !IDENTIFIER.match?(text.byteslice(spans[i - 2]))
-        receiver.unshift(text.byteslice(spans[i - 2]))
+        if i < 2 || !IDENTIFIER.match?(text.byteslice(spans[i - 2]))
+          receiver = :expression
+          break
+        end
+        (receiver ||= []).unshift(text.byteslice(spans[i - 2]))
         i -= 2
       end
       word = word.begin...(word.end - 1) if completion
@@ -168,7 +171,7 @@ module Ori
       prefix = source.slice(word.begin...offset)
       edit = range(source, word)
       kinds = entries.transform_values(&:kind)
-      kinds = BUILTINS.merge(kinds) if receiver.empty?
+      kinds = BUILTINS.merge(kinds) unless receiver
       kinds.filter_map do |label, kind|
         next unless label.start_with?(prefix)
         { label: label, kind: kind, textEdit: { range: edit, newText: label } }

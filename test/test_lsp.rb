@@ -80,6 +80,45 @@ class TestLSP < Minitest::Test
     refute_includes labels, "x"
   end
 
+  def test_indexed_generic_result_and_method_definition
+    prefix = "struct P { x: Int }\nfn P.coord(self) -> Int { self.x }\n" \
+             "fn id[T](v: T) -> T { v }\nfn main() { let ps = [id(P(3))]; print(ps[0]."
+    replies = session(opened(prefix + "coord()) }"), query(:completion, prefix), query(:definition, prefix + "co", 3))
+    assert_equal %w[coord x], replies[-2].fetch(:result).map { _1[:label] }.sort
+    assert_equal({ line: 1, character: 5 }, replies.last.fetch(:result).dig(:range, :start))
+  end
+
+  def test_nested_generic_field_and_lambda_parameter
+    prefix = "struct P { x: Int }; struct Box[T] { value: T }; fn main() { [Box(P(1))].map(fn(b) => b.value."
+    result = session(opened(prefix + ") }"), query(:completion, prefix)).last.fetch(:result)
+    assert_equal ["x"], result.map { _1[:label] }
+  end
+
+  def test_builtin_completion_after_a_chain_and_incomplete_call
+    prefix = 'fn main() { print(["😀"].map(fn(s) => s.slice(0, 1)).get(0).unwrap().to_'
+    replies = session(opened(prefix), query(:completion, prefix))
+    items = replies.last.fetch(:result)
+    assert_equal %w[to_float to_int to_int_checked], items.map { _1[:label] }.sort
+    assert_equal prefix.length + 1, items.first.dig(:textEdit, :range, :end, :character)
+  end
+
+  def test_inferred_import_uses_the_right_type_and_tracks_edits
+    dep = URI.sub("main.ori", "lib.ori")
+    lib = 'pub struct P { name: String }; pub fn make() -> P { P("a") }'
+    prefix = "import lib as m; struct P { shadow: Int }; fn main() { print(m.make()."
+    replies = session(
+      opened(lib, dep), opened(prefix + "name) }"), query(:completion, prefix), query(:definition, prefix + "na", 3),
+      { method: "textDocument/didChange", params: { textDocument: { uri: dep, version: 2 },
+                                                 contentChanges: [{ text: lib.sub("name", "title") }] } },
+      query(:completion, prefix, 4)
+    )
+    results = replies.select { _1.key?(:id) }.map { _1.fetch(:result) }
+    assert_equal ["name"], results.first.map { _1[:label] }
+    assert_equal dep, results[1][:uri]
+    assert_equal lib.index("name"), results[1].dig(:range, :start, :character)
+    assert_equal ["title"], results.last.map { _1[:label] }
+  end
+
   def test_completion_during_syntax_recovery_does_not_offer_synthetic_names
     prefix = "fn price() { let = 3; pr"
     replies = session(opened(prefix + " }"), query(:completion, "fn pr"), query(:completion, prefix, 3))

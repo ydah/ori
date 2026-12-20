@@ -42,6 +42,9 @@ module Ori
           return ctor.instantiate
         end
         t = infer(node[0])
+        if @receiver_offset == node[1].loc.begin && !node.loc.is_a?(Source::Location)
+          @receiver_type = t
+        end
         return ERROR if t == ERROR
         if (rules = @grammars[t.name])
           rule = rules[name]
@@ -57,48 +60,53 @@ module Ori
           unify(node, sig.args.first, t)
           return sig.with(args: sig.args.drop(1), labels: sig.labels.drop(1))
         end
-        builtin_member(t, name, count) || error(node[1], "#{t} has no member `#{name}`", "E0201")
+        builtin_members(t, count)[name] || error(node[1], "#{t} has no member `#{name}`", "E0201")
       end
 
-      def builtin_member(t, name, count)
-        return unless t.is_a?(Type)
+      public
+
+      def builtin_members(t, count = nil)
+        return {} unless t.is_a?(Type)
         a, b = t.args
         x = Variable.new
         case t.name
-        when "StringType" then fn(INT, STRING) if name == "from_code"
+        when "StringType" then { "from_code" => fn(INT, STRING) }
         when "String"
           radix = count == 1 ? [INT] : []
           { "len" => fn(INT), "slice" => fn(INT, INT, STRING), "split" => fn(STRING, list(STRING)),
             "join" => fn(list(STRING), STRING), "chars" => fn(list(CHAR)), "starts_with" => fn(STRING, BOOL),
             "to_int" => fn(*radix, INT), "to_int_checked" => fn(*radix, result(INT, STRING)),
-            "to_float" => fn(FLOAT) }[name]
+            "to_float" => fn(FLOAT) }
         when "List"
-          if name == "join" && [nil, "String", "Char"].include?(a.resolve.name)
-            return count == 1 ? fn(STRING, STRING) : fn(STRING)
+          members = { "len" => fn(INT), "is_empty" => fn(BOOL), "map" => fn(fn(a, x), list(x)),
+                      "filter" => fn(fn(a, BOOL), t), "fold" => fn(x, fn(x, a, x), x),
+                      "get" => fn(INT, option(a)) }
+          if [nil, "String", "Char"].include?(a.resolve.name)
+            members["join"] = count == 1 ? fn(STRING, STRING) : fn(STRING)
           end
-          { "len" => fn(INT), "is_empty" => fn(BOOL), "map" => fn(fn(a, x), list(x)),
-            "filter" => fn(fn(a, BOOL), t), "fold" => fn(x, fn(x, a, x), x),
-            "get" => fn(INT, option(a)) }[name]
+          members
         when "Map"
           { "len" => fn(INT), "keys" => fn(list(a)), "values" => fn(list(b)),
-            "insert" => fn(a, b, t), "remove" => fn(a, t), "get" => fn(a, option(b)) }[name]
+            "insert" => fn(a, b, t), "remove" => fn(a, t), "get" => fn(a, option(b)) }
         when "Result", "Option"
           mapped = b ? result(x, b) : option(x)
-          return fn(b) if b && name == "unwrap_err"
-          { "unwrap" => fn(a), "unwrap_or" => fn(a, a), "map" => fn(fn(a, x), mapped),
-            "and_then" => fn(fn(a, mapped), mapped) }[name]
+          members = { "unwrap" => fn(a), "unwrap_or" => fn(a, a), "map" => fn(fn(a, x), mapped),
+                      "and_then" => fn(fn(a, mapped), mapped) }
+          members["unwrap_err"] = fn(b) if b
+          members
         when "Source"
           { "path" => STRING, "text" => STRING, "slice" => fn(SPAN, STRING),
-            "line_col" => fn(INT, type("Tuple", INT, INT)) }[name]
-        when "Span" then INT if %w[start end].include?(name)
+            "line_col" => fn(INT, type("Tuple", INT, INT)) }
+        when "Span" then { "start" => INT, "end" => INT }
         when "Parser"
           { "parse" => fn(STRING, result(a, PARSE_ERROR)), "parse_source" => fn(SOURCE, result(a, PARSE_ERROR)),
-            "parse_partial" => fn(STRING, type("Tuple", option(a), list(DIAGNOSTIC))), "trace" => fn(STRING, STRING) }[name]
+            "parse_partial" => fn(STRING, type("Tuple", option(a), list(DIAGNOSTIC))), "trace" => fn(STRING, STRING) }
         when "ParseError"
-          { "diagnostics" => list(DIAGNOSTIC), "render" => fn(STRING) }[name]
+          { "diagnostics" => list(DIAGNOSTIC), "render" => fn(STRING) }
         when "Diagnostic"
           { "code" => STRING, "severity" => STRING, "message" => STRING, "span" => SPAN,
-            "labels" => list(type("Tuple", SPAN, STRING)), "notes" => list(STRING), "render" => fn(STRING) }[name]
+            "labels" => list(type("Tuple", SPAN, STRING)), "notes" => list(STRING), "render" => fn(STRING) }
+        else {}
         end
       end
     end

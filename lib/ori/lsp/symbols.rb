@@ -15,14 +15,51 @@ module Ori
       end
 
       def visible(offset, receiver = nil)
-        ast = Parser.parse(@source.text, path: @source.path).ast
-        return {} unless ast
-        names = declarations(ast, @source, offset: offset)
-        descend(ast, names, offset)
-        Array(receiver).reduce(names) { |scope, name| members(scope[name]) }
+        parsed = Parser.parse(@source.text, path: @source.path)
+        return {} unless parsed.ast
+        unless receiver == :expression
+          names = declarations(parsed.ast, @source, offset: offset)
+          descend(parsed.ast, names, offset)
+          return names unless receiver
+          scope = receiver.reduce(names) { |table, name| members(table[name]) }
+          return scope unless scope.empty?
+        end
+        inferred_members(parsed, offset)
       end
 
       private
+
+      def incomplete?(node)
+        node.type == :missing || node.type == :error || node.children.any? { _1 && incomplete?(_1) }
+      end
+
+      def inferred_members(parsed, offset)
+        unless parsed.success?
+          decls = parsed.ast.children.reject { incomplete?(_1) }
+          parsed = ParseResult.new(parsed.ast.with(children: decls), [], parsed.source)
+        end
+        ast = Resolve.link(parsed, sources: @sources).ast
+        checker = Types::Checker.new(@source)
+        type = checker.receiver_type(ast, offset)
+        return {} unless type.is_a?(Types::Type)
+
+        names = checker.builtin_members(type).transform_values do |signature|
+          Entry.new(COMPLETION_KINDS[signature.name == "fn" ? :method : :field], nil, nil)
+        end
+        ast.children.each do |item|
+          imported = item.loc.is_a?(Source::Location)
+          next if imported && item.type != :pub
+          source = imported ? item.loc.source : @source
+          decl = item.type == :pub ? item[0] : item
+          name = decl[0]
+          if decl.type == :struct_decl && name.value == type.name
+            decl[2].children.each { add(names, _1[0], :field, source) }
+          elsif decl.type == :fn_decl && name.type == :method_name && name[0].value == type.name
+            add(names, name[1], :method, source)
+          end
+        end
+        names
+      end
 
       def add(names, token, kind = :variable, source = @source)
         entry = Entry.new(COMPLETION_KINDS.fetch(kind), source, token.loc)
@@ -73,7 +110,7 @@ module Ori
           add(@members.fetch(owner), type[1], :method, source)
         end
         cutoff = offset if offset && lets.any? { _1.loc.cover?(offset) }
-        lets.each { local(names, _1, source) unless cutoff && _1.loc.end > cutoff }
+        lets.each { bind(names, _1[0], source) unless cutoff && _1.loc.end > cutoff }
         names
       end
 
@@ -119,28 +156,6 @@ module Ori
         end
       end
 
-      def local(names, stmt, source)
-        pattern, type, init = stmt.children
-        return bind(names, pattern, source) if stmt.type == :let && pattern.type != :pat_bind
-        token = stmt.type == :let ? pattern[0] : pattern
-        type ||= init[0] if init.type == :call
-        typed(names, token, type, source)
-      end
-
-      def typed(names, token, type, source = @source)
-        type = type[0] if type&.type == :type_app
-        owner = case type&.type
-                when :type_name
-                  scope = type[1] ? members(names[type[1].value]) : names
-                  scope[type[0].value]
-                when :const then names[type.value]
-                when :member
-                  members(names[type[0].value])[type[1].value] if type[1].type == :const
-                end
-        entry = add(names, token, :variable, source)
-        @members[entry] = members(owner) if owner
-      end
-
       def descend(node, names, offset, grammar = nil)
         child = node.children.find { _1&.loc&.cover?(offset) }
         if %i[fn_decl struct_decl enum_decl type_decl].include?(node.type)
@@ -150,16 +165,12 @@ module Ori
         when :block
           node.children.each do |stmt|
             break if stmt.loc.end > offset
-            local(names, stmt, @source) if %i[let var].include?(stmt.type)
+            bind(names, stmt[0]) if stmt.type == :let
+            add(names, stmt[0]) if stmt.type == :var
           end
         when :fn_decl, :lambda
           params, _, body = node.children.last(3)
-          if child.equal?(body)
-            params.children.each { typed(names, _1[0], _1[1]) }
-            if node[0].type == :method_name && names["self"]
-              @members[names["self"]] = members(names[node[0][0].value])
-            end
-          end
+          params.children.each { add(names, _1[0]) } if child.equal?(body)
         when :for
           bind(names, node[0]) if child.equal?(node[2])
         when :arm
