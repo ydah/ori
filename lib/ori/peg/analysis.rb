@@ -25,8 +25,11 @@ module Ori
       AutoLabel = Data.define(:message, :sync, :opener, :missing, :repeat)
       CLOSERS = { ")" => "(", "]" => "[", "}" => "{" }.freeze
 
-      def initialize(declaration, source, gll: false)
+      # backend: the grammar's @backend; the checks of choice order, keywords and left recursion
+      # are about PEG, so LR grammars and GLL rules skip them.
+      def initialize(declaration, source, backend: nil)
         @source = source
+        @lr = backend == "lr"
         @diagnostics = []
         @rules = {}
         @regexes = {}.compare_by_identity
@@ -41,6 +44,7 @@ module Ori
           report("E0405", node[2], "duplicate rule `#{name}`") if @rules.key?(name) || BUILTINS.include?(name)
           @rules[name] = node
         end
+        @gll = @rules.select { |_, rule| rule.op != :token && (backend == "gll" || backend(rule) == "gll") }.keys
         @rules.each do |name, rule|
           rule[0].children.each do |attr|
             report("E0408", attr, "unknown attribute `@#{attr[0].value}`") unless GIR::KNOWN_ATTRIBUTES.include?(attr[0].value)
@@ -53,10 +57,9 @@ module Ori
           inspect_expression(rule[5], name, params)
         end
         inspect_expression(@skip, nil, []) if @skip
-        @gll = @rules.select { |_, rule| rule.op != :token && (gll || backend(rule) == "gll") }.keys
         check_recursion
         warn_unused
-        check_keywords
+        check_keywords unless @lr
       end
 
       # The regular expression of an identifier rule marked @word, used to keep keywords from matching
@@ -116,7 +119,7 @@ module Ori
       def inspect_expression(node, name, params, labels = [])
         case node.type
         when :peg_choice
-          check_alternatives(node)
+          check_alternatives(node) unless @lr || @gll.include?(name)
           node.children.each { inspect_expression(_1[0], name, params, []) }
         when :peg_seq
           node.children.each { inspect_expression(_1, name, params, labels) }
@@ -449,7 +452,7 @@ module Ori
         generalized = @gll.dup
         generalized.each { |name| generalized.concat(@references[name].reject { generalized.include?(_1) || @rules[_1].op == :token }) }
         graph.each_key do |name|
-          next if generalized.include?(name)
+          next if @lr || generalized.include?(name)
           reachable = graph[name].dup
           reachable.each { |ref| reachable.concat(graph[ref] - reachable) }
           report("E0420", @rules[name][2], "indirect left recursion in rule `#{name}`") if reachable.include?(name)

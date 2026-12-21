@@ -241,8 +241,9 @@ module Ori
       # Name and type errors in actions do not affect the grammar, so skip the type checker.
       result = Resolve.link(Parser.parse(text, path: path))
       diags = result.diagnostics.dup
-      grammars = result.success? ? result.ast.children.map(&:decl).select { _1.type == :grammar_decl && !_1.loc.is_a?(Source::Location) } : []
-      grammars.each { diags.concat(PEG::Grammar.new(_1, result.source).diagnostics) }
+      nodes = result.success? ? result.ast.children.select { _1.decl.type == :grammar_decl && !_1.decl.loc.is_a?(Source::Location) } : []
+      grammars = nodes.map(&:decl)
+      nodes.each { diags.concat(PEG::Grammar.new(_1.decl, result.source, attributes: _1.attributes).diagnostics) }
       out = []
       records = diags.map { record(_1) }
       status = diags.any? { _1.severity == :error } ? 1 : 0

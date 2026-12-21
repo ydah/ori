@@ -62,13 +62,31 @@ module Ori
 
       def instance(name, args, env)
         rule = @rules.fetch(name)
-        key = [name, args.map { |arg, arg_env| [arg.object_id, arg_env.object_id] }]
+        key = [name, args.map { |arg, arg_env| shape(arg, arg_env) }]
         return @nonterminals[key] if @nonterminals.key?(key)
         nt = @nonterminals[key] = nonterminal(name)
         params = (rule[3]&.children || []).map(&:value)
         inner = params.zip(args).to_h
         rule[5].children.each { alternative(nt, _1, inner) }
         nt
+      end
+
+      def bare_reference(arg)
+        return unless arg.type == :peg_choice && arg.children.one? && !arg[0][1] && arg[0][0].children.one?
+        ref = arg[0][0][0]
+        ref[0].value if ref.type == :peg_ref && !ref[1]
+      end
+
+      # An argument as text with the parameters it names replaced by their arguments, so equal
+      # arguments from different call sites share one instance.
+      def shape(node, env)
+        return "nil" unless node
+        if node.type == :peg_ref && !node[1] && env.key?(node[0].value)
+          arg, arg_env = env[node[0].value]
+          return shape(arg, arg_env)
+        end
+        head = [node.type, node.op, node.value].compact.map { _1.is_a?(String) ? _1.inspect : _1.to_s }.join(" ")
+        "(#{head} #{node.children.map { shape(_1, env) }.join(' ')})"
       end
 
       def nonterminal(kind)
@@ -116,7 +134,11 @@ module Ori
           arg, arg_env = env[name]
           return group(arg, arg_env)
         end
-        args = (e[1]&.children || []).map { [_1, env] }
+        # A bare parameter passed on keeps its binding, so recursive instances share one nonterminal.
+        args = (e[1]&.children || []).map do |arg|
+          ref = bare_reference(arg)
+          ref && env.key?(ref) ? env[ref] : [arg, env]
+        end
         case name
         when "any" then raise Error.new("E0440", "`any` cannot be used in rules of a grammar with @backend(lr); use it in a token rule", e)
         when "align" then group(args[0][0], env)
@@ -386,7 +408,7 @@ module Ori
       end
 
       def run(source)
-        lexer = Lexer.new(@grammar, source, @interp, @terminals, @compiler.layout?, @automaton)
+        lexer = (@grammar.lexer == "ori" ? OriLexer : Lexer).new(@grammar, source, @interp, @terminals, @compiler.layout?, @automaton)
         diagnostics = []
         stack = [[0, nil, 0, 0, []]] # state, value, start, stop, events
         fits = ->(symbol) { acceptable?(stack.map(&:first), symbol) }
@@ -650,6 +672,54 @@ module Ori
       def layout_token(kind, pos, trivia)
         terminal = @terminals.find { _1.kind == kind }
         Token.new(symbol(terminal.key), terminal, nil, pos, pos, trivia)
+      end
+    end
+    # The tokens of Ori's C lexer, for grammars marked @lexer(ori) such as grammar/ori.ori. Keywords
+    # and punctuation become the literals of the same text; tokens that carry a value become token
+    # rules (NAMES), whose value is Leaf(kind, text) of the grammar's enum.
+    class OriLexer
+      NAMES = {
+        "identifier" => "lident", "type name" => "uident", "@name" => "at_ident", "integer" => "int_lit",
+        "float" => "float_lit", "string" => "string_lit", "char literal" => "char_lit", "regex" => "regex_lit",
+        "string start" => "str_head", "string middle" => "str_mid", "string end" => "str_tail",
+        "newline" => "nl", "#Label" => "hash_label", "quote" => "quote", "quote start" => "quote_head",
+        "quote middle" => "quote_mid", "quote end" => "quote_tail"
+      }.freeze
+
+      attr_reader :diagnostics
+
+      def initialize(_grammar, source, _interp, terminals, _layout, automaton)
+        @source = source
+        @text = source.text
+        tokens, diagnostics = Native.tokens(@text)
+        @tokens = tokens
+        @diagnostics = diagnostics.map { |code, message, loc| Diagnostic.new(code: code, message: message, loc: loc, source: source) }
+        @terminals = terminals.to_h { [[_1.kind, _1.kind == :lit ? _1.shown.undump : _1.shown], _1] }
+        @automaton = automaton
+        @pos = 0
+      end
+
+      def next(&)
+        name, start, stop, leaf = @tokens.shift
+        start ||= @text.bytesize
+        trivia = trivia(@pos, start)
+        @pos = stop || start
+        return Parser::Token.new(0, nil, nil, start, start, trivia) unless name
+        terminal = @terminals[NAMES.key?(name) ? [:token, NAMES[name]] : [:lit, name]]
+        unless terminal
+          @diagnostics << Diagnostic.new(code: "E0910", message: "the grammar does not use the token #{name.inspect}",
+                                         loc: start...stop, source: @source)
+          return self.next.then { _1.with(trivia: trivia + _1.trivia) }
+        end
+        value = leaf ? Interp::Variant.new("Leaf", [leaf.type.to_s, leaf.value.is_a?(String) ? leaf.value.inspect : leaf.value.to_s]) : name
+        Parser::Token.new(@automaton.symbols.fetch(terminal.key), terminal, value, start, stop, trivia)
+      end
+
+      private
+
+      def trivia(from, to)
+        return [] unless to > from
+        [[:trivia, @text.byteslice(from...to).match?(/\A\s+\z/) ? "whitespace" : "trivia", to - from]]
       end
     end
   end

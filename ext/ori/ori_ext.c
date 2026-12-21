@@ -3,6 +3,7 @@
  * Lexing, parsing, and AST construction run independently of Ruby's API and garbage collector.
  */
 #include <ruby.h>
+#include <string.h>
 #include <ruby/encoding.h>
 #include "ast.h"
 #include "parser.h"
@@ -76,6 +77,39 @@ static VALUE token_spans(VALUE self, VALUE src) {
   return spans;
 }
 
+/* Ori::Native.tokens(source) -> [[name, start, end, leaf], ...]: every token the parser reads,
+   newlines included. name is the token's display name without quotes ("fn", "identifier"), and
+   leaf is the syntax tree node of a token that carries a value. */
+static VALUE tokens(VALUE self, VALUE src) {
+  src = rb_str_export_to_enc(StringValue(src), rb_utf8_encoding());
+  VALUE out = rb_ary_new();
+  ori_parser p;
+  ori_parser_init(&p, RSTRING_PTR(src), (int)RSTRING_LEN(src));
+  ORI_YYSTYPE value;
+  ORI_YYLTYPE loc;
+  int token;
+  while ((token = ori_yylex(&value, &loc, &p)) != END_OF_INPUT) {
+    const char *name = ori_token_name(token);
+    size_t n = strlen(name);
+    VALUE text = n >= 2 && name[0] == '"' ? rb_utf8_str_new(name + 1, (long)n - 2) : rb_utf8_str_new_cstr(name);
+    int carries = token == LIDENT || token == UIDENT || token == AT_IDENT || token == INT || token == FLOAT ||
+                  token == STRING || token == CHAR || token == REGEX || token == STR_HEAD || token == STR_MID ||
+                  token == STR_TAIL || token == HASH_LABEL || token == QUOTE || token == QUOTE_HEAD ||
+                  token == QUOTE_MID || token == QUOTE_TAIL;
+    VALUE leaf = carries ? convert(value.node) : Qnil;
+    rb_ary_push(out, rb_ary_new_from_args(4, text, INT2NUM(loc.start), INT2NUM(loc.end), leaf));
+  }
+  VALUE diags = rb_ary_new_capa(p.ndiags);
+  for (int i = 0; i < p.ndiags; i++) {
+    ori_diag *d = &p.diags[i];
+    rb_ary_push(diags, rb_ary_new_from_args(3, rb_str_new_cstr(d->code), rb_utf8_str_new_cstr(d->msg),
+                                            rb_range_new(INT2NUM(d->loc.start), INT2NUM(d->loc.end), 1)));
+  }
+  ori_parser_free(&p);
+  RB_GC_GUARD(src);
+  return rb_ary_new_from_args(2, out, diags);
+}
+
 void ori_init_peg_vm(VALUE native);
 void ori_init_regex(VALUE native);
 void ori_init_runtime(VALUE native);
@@ -97,5 +131,6 @@ RUBY_FUNC_EXPORTED void Init_ori_ext(void) {
   }
   rb_define_module_function(mNative, "parse", native_parse, 1);
   rb_define_module_function(mNative, "token_spans", token_spans, 1);
+  rb_define_module_function(mNative, "tokens", tokens, 1);
   rb_define_const(mNative, "LRAMA_GENERATED", Qtrue);
 }

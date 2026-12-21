@@ -1,0 +1,427 @@
+// The syntax of Ori, written as an Ori grammar. It reads the tokens of the C lexer (ext/ori/lexer.c),
+// which decides where newlines end statements, and builds the tree that ext/ori/parser.y builds,
+// written as S-expressions: test/test_self_host.rb checks that the two agree on every file of the
+// corpus.
+
+// A syntax tree node of ext/ori/parser.y: its kind (with the operator, as in "binary +") and its
+// children. A token's leaf has its kind and value.
+pub enum Ast {
+  N(String, List[Ast])
+  Leaf(String, String)
+  Nil
+}
+
+fn node(kind: String, kids: List[Ast]) -> Ast { N(kind, kids) }
+
+fn list(items: List[Ast]) -> Ast { N("list", items) }
+
+fn opt(value: Option[Ast]) -> Ast {
+  match value {
+    Some(a) => a
+    None => Nil
+  }
+}
+
+fn opt_list(value: Option[List[Ast]]) -> Ast {
+  match value {
+    Some(items) => list(items)
+    None => Nil
+  }
+}
+
+fn binary(op: String) -> fn(Ast, Ast) -> Ast { fn(l: Ast, r: Ast) => N("binary " + op, [l, r]) }
+
+fn negative(a: Ast) -> Ast {
+  match a {
+    Leaf(kind, value) => Leaf(kind, "-" + value)
+    other => other
+  }
+}
+
+// A string with interpolations: its head, the parts between, and its tail
+fn spliced(kind: String, head: Ast, parts: List[Ast], tail: Ast) -> Ast { N(kind, [head] + parts + [tail]) }
+
+// A pattern a | b | c is one node with every alternative.
+fn either(l: Ast, r: Ast) -> Ast {
+  match l {
+    N("pat_or", alts) => N("pat_or", alts + [r])
+    other => N("pat_or", [other, r])
+  }
+}
+
+@backend(lr)
+@lexer(ori)
+pub grammar Ori {
+  // ---- Tokens of the C lexer. Their bodies describe them; @lexer(ori) reads the C lexer instead.
+  token lident: Ast = t:re"[a-z_][A-Za-z0-9_]*" => Leaf("ident", t)
+  token uident: Ast = t:re"[A-Z][A-Za-z0-9_]*" => Leaf("const", t)
+  token at_ident: Ast = "@" t:re"[a-z_]+" => Leaf("magic", t)
+  token int_lit: Ast = t:re"[0-9]+" => Leaf("int", t)
+  token float_lit: Ast = t:re"[0-9]+\.[0-9]+" => Leaf("float", t)
+  token string_lit: Ast = "\"" t:re"[^\"]*" "\"" => Leaf("string", t)
+  token char_lit: Ast = "'" t:re"[^']" "'" => Leaf("char", t)
+  token regex_lit: Ast = "re\"" t:re"[^\"]*" "\"" => Leaf("regex", t)
+  token str_head: Ast = "\"" t:re"[^\"$]*" "\${" => Leaf("string", t)
+  token str_mid: Ast = "}" t:re"[^\"$]*" "\${" => Leaf("string", t)
+  token str_tail: Ast = "}" t:re"[^\"$]*" "\"" => Leaf("string", t)
+  token hash_label: Ast = "#" t:re"[A-Z][A-Za-z0-9_]*" => Leaf("const", t)
+  token quote: Ast = "`" t:re"[^`$]*" "`" => Leaf("string", t)
+  token quote_head: Ast = "`" t:re"[^`$]*" "\${" => Leaf("string", t)
+  token quote_mid: Ast = "}" t:re"[^`$]*" "\${" => Leaf("string", t)
+  token quote_tail: Ast = "}" t:re"[^`$]*" "`" => Leaf("string", t)
+  token nl = re"\n"
+
+  // ---- Lists, as the %rule definitions of parser.y
+  rule seq1[sep, x]: List[Ast] =
+    | a:x => [a]
+    | l:seq1[sep, x] sep a:x => l + [a]
+  rule seq0[sep, x]: List[Ast] =
+    | () => []
+    | l:seq1[sep, x] sep? => l
+  rule many[x]: List[Ast] =
+    | () => []
+    | l:many[x] a:x => l + [a]
+  rule args[x]: List[Ast] = "(" items:seq0[",", x] ")" => items
+  rule brackets1[x]: List[Ast] = "[" items:seq1[",", x] ","? "]" => items
+
+  pub rule program: Ast = items:seq0[term+, top_item] => node("program", items)
+
+  rule term = nl | ";"
+  rule item_sep = "," | nl
+
+  rule top_item: Ast =
+    | d:decl => d
+    | "pub" d:decl => node("pub", [d])
+    | a:attrs1 d:decl => node("attributed", [list(a), d])
+    | a:attrs1 "pub" d:decl => node("attributed", [list(a), node("pub", [d])])
+  rule attrs1: List[Ast] =
+    | a:attribute nl? => [a]
+    | l:attrs1 a:attribute nl? => l + [a]
+
+  rule decl: Ast =
+    | import_decl | fn_decl | struct_decl | enum_decl | type_decl | let_decl | grammar_decl | test_decl
+    | trait_decl | impl_decl | attr_decl | rewrite_decl | prop_decl
+
+  // ---- import
+  rule import_decl: Ast =
+    "import" path:module_path sel:import_sel? alias:("as" i:lident => i)?
+  => node("import", [path, opt(sel), opt(alias)])
+  rule module_path: Ast =
+    | i:lident => node("module_path", [i])
+    | p:module_path "/" i:lident => path_push(p, i)
+  rule import_sel: Ast = "." "{" items:seq0[item_sep, name] "}" => list(items)
+  rule name: Ast = lident | uident
+
+  // ---- Functions and methods
+  rule fn_decl: Ast =
+    "fn" n:fn_name vars:brackets1[type_param]? ps:args[param] result:("->" t:ty => t)? b:block
+  => node("fn_decl", [n, opt_list(vars), list(ps), opt(result), b])
+  rule fn_name: Ast =
+    | lident
+    | t:uident "." m:lident => node("method_name", [t, m])
+  rule param: Ast = i:lident t:(":" t:ty => t)? => node("param", [i, opt(t)])
+  rule type_param: Ast =
+    | uident
+    | t:uident ":" b:type_bounds => node("type_param", [t, list(b)])
+  rule type_bounds: List[Ast] =
+    | t:type_path => [t]
+    | l:type_bounds "+" t:type_path => l + [t]
+
+  // ---- Type definitions
+  rule struct_decl: Ast =
+    "struct" n:uident vars:brackets1[uident]? "{" fields:seq0[item_sep, field_decl] "}"
+  => node("struct_decl", [n, opt_list(vars), list(fields)])
+  rule field_decl: Ast = i:lident ":" t:ty => node("field_decl", [i, t])
+  rule enum_decl: Ast =
+    "enum" n:uident vars:brackets1[uident]? "{" vs:seq0[item_sep, variant] "}"
+  => node("enum_decl", [n, opt_list(vars), list(vs)])
+  rule variant: Ast =
+    | n:uident => node("variant", [n, Nil])
+    | n:uident fs:args[variant_field] => node("variant", [n, list(fs)])
+  rule variant_field: Ast =
+    | t:ty => node("variant_field", [Nil, t])
+    | i:lident ":" t:ty => node("variant_field", [i, t])
+  rule type_decl: Ast =
+    "type" n:uident vars:brackets1[uident]? "=" t:ty => node("type_decl", [n, opt_list(vars), t])
+  rule test_decl: Ast = "test" s:string_lit b:block => node("test_decl", [s, b])
+
+  rule trait_decl: Ast =
+    "trait" n:uident vars:brackets1[type_param]? "{" items:seq0[term+, trait_item] "}"
+  => node("trait_decl", [n, opt_list(vars), list(items)])
+  rule trait_item: Ast =
+    | fn_sig
+    | s:fn_sig b:block => with_body(s, b)
+  rule fn_sig: Ast =
+    "fn" n:lident vars:brackets1[type_param]? ps:args[param] result:("->" t:ty => t)?
+  => node("fn_sig", [n, opt_list(vars), list(ps), opt(result)])
+  rule impl_decl: Ast =
+    "impl" tr:ty "for" target:ty "{" fns:seq0[term+, fn_decl] "}" => node("impl_decl", [tr, target, list(fns)])
+  rule attr_decl: Ast =
+    "attr" t:uident "." n:lident ":" r:ty "=" e:expr => node("attr_decl", [t, n, r, e])
+  rule rewrite_decl: Ast =
+    "rewrite" n:uident "for" t:ty "{" arms:seq0[item_sep, match_arm] "}" => node("rewrite_decl", [n, t, list(arms)])
+  rule prop_decl: Ast =
+    "prop" s:string_lit "for" p:pattern "in" g:expr b:block => node("prop_decl", [s, p, g, b])
+  rule let_decl: Ast =
+    "let" p:pattern t:(":" t:ty => t)? "=" e:expr => node("let", [p, opt(t), e])
+
+  // ---- Types
+  rule ty: Ast =
+    | type_path
+    | p:type_path ts:brackets1[ty] => node("type_app", [p, list(ts)])
+    | "fn" ps:args[ty] "->" r:ty => node("type_fn", [list(ps), r])
+    | ts:args[ty] => node("type_tuple", [list(ts)])
+  rule type_path: Ast =
+    | t:uident => node("type_name", [t])
+    | m:lident "." t:uident => node("type_name", [t, m])
+
+  // ---- Blocks and statements
+  rule block: Ast = "{" items:seq0[term+, stmt] "}" => node("block", items)
+
+  rule stmt: Ast =
+    | let_decl
+    | "var" i:lident t:(":" t:ty => t)? "=" e:expr => node("var", [i, opt(t), e])
+    | target:expr op:assign_op value:expr => node("assign " + op, [target, value])
+    | expr
+    | "while" c:expr b:block => node("while", [c, b])
+    | "for" p:pattern "in" e:expr b:block => node("for", [p, e, b])
+    | "return" => node("return", [Nil])
+    | "return" e:expr => node("return", [e])
+    | "break" => node("break", [])
+    | "continue" => node("continue", [])
+  rule assign_op: String = "=" | "+=" | "-="
+
+  // ---- Expressions, from the loosest operator to the tightest. A lambda fn(x) => e takes the
+  // rest of the expression as its body, as %right "=>" does in parser.y, so it can only be the last
+  // operand: each level has a form that ends in a lambda (_open) and one that does not.
+  rule expr: Ast = pipe | pipe_open
+  rule lambda_arrow: Ast = "fn" ps:args[param] "=>" body:expr => node("lambda", [list(ps), Nil, body])
+  rule pipe: Ast =
+    | l:pipe "|>" r:or => binary("|>")(l, r)
+    | or
+  rule pipe_open: Ast =
+    | l:pipe "|>" r:or_open => binary("|>")(l, r)
+    | or_open
+  rule or: Ast =
+    | l:or "||" r:and => binary("||")(l, r)
+    | and
+  rule or_open: Ast =
+    | l:or "||" r:and_open => binary("||")(l, r)
+    | and_open
+  rule and: Ast =
+    | l:and "&&" r:equality => binary("&&")(l, r)
+    | equality
+  rule and_open: Ast =
+    | l:and "&&" r:equality_open => binary("&&")(l, r)
+    | equality_open
+  rule equality: Ast =
+    | l:comparison op:equality_op r:comparison => binary(op)(l, r)
+    | comparison
+  rule equality_open: Ast =
+    | l:comparison op:equality_op r:comparison_open => binary(op)(l, r)
+    | comparison_open
+  rule equality_op: String = "==" | "!="
+  rule comparison: Ast =
+    | l:range op:comparison_op r:range => binary(op)(l, r)
+    | range
+  rule comparison_open: Ast =
+    | l:range op:comparison_op r:range_open => binary(op)(l, r)
+    | range_open
+  rule comparison_op: String = "<" | "<=" | ">" | ">="
+  rule range: Ast =
+    | l:additive op:range_op r:additive => binary(op)(l, r)
+    | additive
+  rule range_open: Ast =
+    | l:additive op:range_op r:additive_open => binary(op)(l, r)
+    | additive_open
+  rule range_op: String = ".." | "..="
+  rule additive: Ast =
+    | l:additive op:additive_op r:multiplicative => binary(op)(l, r)
+    | multiplicative
+  rule additive_open: Ast =
+    | l:additive op:additive_op r:multiplicative_open => binary(op)(l, r)
+    | multiplicative_open
+  rule additive_op: String = "+" | "-"
+  rule multiplicative: Ast =
+    | l:multiplicative op:multiplicative_op r:unary => binary(op)(l, r)
+    | unary
+  rule multiplicative_open: Ast =
+    | l:multiplicative op:multiplicative_op r:lambda_arrow => binary(op)(l, r)
+    | lambda_arrow
+  rule multiplicative_op: String = "*" | "/" | "%"
+
+  rule unary: Ast =
+    | op:("-" | "!") u:unary => node("unary " + op, [u])
+    | postfix
+  rule postfix: Ast =
+    | primary
+    | f:postfix a:args[arg] => node("call", [f, list(a)])
+    | x:postfix "[" i:expr "]" => node("index", [x, i])
+    | x:postfix "." n:name => node("member", [x, n])
+    | x:postfix "?" => node("try", [x])
+    | x:postfix q:quote_lit => node("quote_rule", [x, q])
+  rule arg: Ast =
+    | expr
+    | n:lident ":" e:expr => node("named_arg", [n, e])
+  rule primary: Ast =
+    | int_lit | float_lit | char_lit | string
+    | "true" => Leaf("bool", "true")
+    | "false" => Leaf("bool", "false")
+    | lident | uident | at_ident
+    | "(" ")" => node("unit", [])
+    | "(" e:expr ")" => e
+    | "(" e:expr "," rest:seq0[",", expr] ")" => node("tuple", [e] + rest)
+    | "[" items:seq0[",", expr] "]" => node("list_lit", items)
+    | "[" ":" "]" => node("map_lit", [])
+    | entries:brackets1[map_entry] => node("map_lit", entries)
+    | block | if_expr | match_expr | lambda | quote_lit
+  rule map_entry: Ast = k:expr ":" v:expr => node("map_entry", [k, v])
+  rule lambda: Ast =
+    "fn" ps:args[param] t:("->" t:ty => t)? b:block => node("lambda", [list(ps), opt(t), b])
+  rule string: Ast =
+    | string_lit
+    | h:str_head parts:interp_parts t:str_tail => spliced("interp", h, parts, t)
+  rule interp_parts: List[Ast] =
+    | e:expr => [e]
+    | l:interp_parts m:str_mid e:expr => l + [m, e]
+  rule quote_lit: Ast =
+    | q:quote => node("quote_lit", [q])
+    | h:quote_head parts:quote_parts t:quote_tail => spliced("quote_lit", h, parts, t)
+  rule quote_parts: List[Ast] =
+    | e:expr => [e]
+    | l:quote_parts m:quote_mid e:expr => l + [m, e]
+  rule quote_pat: Ast =
+    | q:quote => node("pat_quote", [q])
+    | h:quote_head parts:quote_pat_parts t:quote_tail => spliced("pat_quote", h, parts, t)
+  rule quote_pat_parts: List[Ast] =
+    | p:pattern => [p]
+    | l:quote_pat_parts m:quote_mid p:pattern => l + [m, p]
+  rule if_expr: Ast =
+    | "if" c:expr b:block => node("if", [c, b, Nil])
+    | "if" c:expr b:block "else" e:block => node("if", [c, b, e])
+    | "if" c:expr b:block "else" e:if_expr => node("if", [c, b, e])
+  rule match_expr: Ast =
+    "match" e:expr "{" arms:seq0[item_sep, match_arm] "}" => node("match", [e, list(arms)])
+  rule match_arm: Ast =
+    | p:pattern "=>" e:expr => node("arm", [p, Nil, e])
+    | p:pattern "if" g:expr "=>" e:expr => node("arm", [p, g, e])
+
+  // ---- Patterns
+  rule pattern: Ast =
+    | pattern_alt
+    | p:pattern_alt "as" i:lident => node("pat_as", [p, i])
+  rule pattern_alt: Ast =
+    | pattern_primary
+    | l:pattern_alt "|" r:pattern_primary => either(l, r)
+  rule pattern_primary: Ast =
+    | "_" => node("pat_wild", [])
+    | i:lident => node("pat_bind", [i])
+    | l:literal_pat => node("pat_lit", [l])
+    | a:char_lit ".." b:char_lit => node("pat_range", [a, b])
+    | c:ctor_path => node("pat_ctor", [c, Nil])
+    | c:ctor_path fs:args[pattern_field] => node("pat_ctor", [c, list(fs)])
+    | "(" ")" => node("pat_tuple", [])
+    | "(" p:pattern ")" => p
+    | "(" p:pattern "," rest:seq0[",", pattern] ")" => node("pat_tuple", [p] + rest)
+    | "[" items:seq0[",", list_pat_item] "]" => node("pat_list", items)
+    | quote_pat
+    | i:lident q:quote_pat => node("quote_rule", [i, q])
+    | c:ctor_path "." i:lident q:quote_pat => node("quote_rule", [node("member", [c, i]), q])
+  rule literal_pat: Ast =
+    | int_lit | float_lit | string_lit | char_lit
+    | "-" n:int_lit => negative(n)
+    | "true" => Leaf("bool", "true")
+    | "false" => Leaf("bool", "false")
+  rule ctor_path: Ast =
+    | c:uident => node("ctor_path", [c])
+    | m:lident "." c:uident => node("ctor_path", [m, c])
+    | p:ctor_path "." c:uident => path_push(p, c)
+  rule pattern_field: Ast =
+    | pattern
+    | i:lident ":" p:pattern => node("pat_field", [i, p])
+    | ".." => node("pat_rest", [Nil])
+  rule list_pat_item: Ast =
+    | pattern
+    | ".." => node("pat_rest", [Nil])
+    | ".." i:lident => node("pat_rest", [i])
+
+  // ---- Grammars
+  rule grammar_decl: Ast =
+    | "grammar" n:uident "{" items:many[grammar_item] "}" => node("grammar_decl", [n, list(items), Nil])
+    | "grammar" n:uident "extends" p:uident "{" items:many[grammar_item] "}" => node("grammar_decl", [n, list(items), p])
+  rule grammar_item: Ast =
+    | h:rule_head "=" c:peg_choice => path_push(h, c)
+    | "skip" "=" c:peg_choice => node("skip_decl", [c])
+  rule rule_head: Ast =
+    attrs:many[attribute] p:pub_opt o:override_opt k:rule_kind i:lident
+  ps:brackets1[lident]? result:(":" t:ty => t)?
+  => node("rule_decl " + k, [list(attrs + o), p, i, opt_list(ps), opt(result)])
+  rule rule_kind: String = "rule" | "token"
+  rule override_opt: List[Ast] =
+    | () => []
+    | "override" => [node("attribute", [Leaf("magic", "\"override\""), Nil])]
+  rule pub_opt: Ast =
+    | () => Nil
+    | "pub" => node("pub", [])
+  rule attribute: Ast =
+    | a:at_ident => node("attribute", [a, Nil])
+    | a:at_ident xs:args[arg] => node("attribute", [a, list(xs)])
+
+  rule peg_choice: Ast =
+    | peg_alts
+    | "|" a:peg_alts => a
+  rule peg_alts: Ast =
+    | a:peg_alt => node("peg_choice", [a])
+    | l:peg_alts "|" a:peg_alt => path_push(l, a)
+  rule peg_alt: Ast =
+    | s:peg_seq => node("peg_alt", [s, Nil])
+    | s:peg_seq "=>" e:expr => node("peg_alt", [s, e])
+    | s:peg_seq l:hash_label => node("peg_alt", [s, Nil, l])
+  rule peg_seq: Ast =
+    | i:peg_item => node("peg_seq", [i])
+    | s:peg_seq i:peg_item => path_push(s, i)
+  rule peg_item: Ast =
+    | peg_prefix
+    | p:peg_prefix "else" k:lident xs:args[expr] => node("peg_else", [p, k, list(xs)])
+  rule peg_prefix: Ast =
+    | peg_labeled
+    | "&" e:peg_labeled => node("peg_and", [e])
+    | "!" e:peg_labeled => node("peg_not", [e])
+  rule peg_labeled: Ast =
+    | peg_postfix
+    | l:lident ":" e:peg_postfix => node("peg_label", [l, e])
+  rule peg_postfix: Ast =
+    | peg_primary
+    | e:peg_primary "*" => node("peg_star", [e])
+    | e:peg_primary "+" => node("peg_plus", [e])
+    | e:peg_primary "?" => node("peg_opt", [e])
+  rule peg_primary: Ast =
+    | s:string_lit => node("peg_lit", [s])
+    | c:char_lit => node("peg_char", [c])
+    | a:char_lit ".." b:char_lit => node("peg_range", [a, b])
+    | r:regex_lit => node("peg_regex", [r])
+    | i:lident => node("peg_ref", [i, Nil])
+    | i:lident xs:brackets1[peg_choice] => node("peg_ref", [i, list(xs)])
+    | "(" c:peg_choice ")" => c
+    | "(" ")" => node("peg_empty", [])
+    | "^" => node("peg_cut", [])
+    | "precedence" atom:peg_primary "{" levels:seq0[term+, prec_level] "}" => node("peg_prec", [atom, list(levels)])
+  rule prec_level: Ast = k:lident ops:seq1[",", prec_op] => node("prec_level", [k, list(ops)])
+  rule prec_op: Ast = p:peg_primary "=>" e:expr => node("prec_op", [p, e])
+}
+
+// ori_push: a node with one more child
+fn path_push(a: Ast, kid: Ast) -> Ast {
+  match a {
+    N(kind, kids) => N(kind, kids + [kid])
+    other => other
+  }
+}
+
+// A trait method with a default body becomes a fn_decl.
+fn with_body(sig: Ast, body: Ast) -> Ast {
+  match sig {
+    N(_, kids) => N("fn_decl", kids + [body])
+    other => other
+  }
+}

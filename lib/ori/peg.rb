@@ -28,16 +28,25 @@ module Ori
       def initialize(declaration, source, interp = nil, attributes: [])
         @declaration = declaration
         @source = source
+        lexer = attributes.find { _1[0].value == "lexer" }
+        @lexer = lexer&.[](1)&.children&.first&.value
         backend = attributes.find { _1[0].value == "backend" }
         @backend = backend&.[](1)&.children&.first&.then { _1.type == :ident ? _1.value : _1.value.to_s }
-        @analysis = Analysis.new(declaration, source, gll: @backend == "gll")
+        @analysis = Analysis.new(declaration, source, backend: @backend)
         @diagnostics = @analysis.diagnostics
         @interp = interp
+        if lexer && (@lexer != "ori" || !lr?)
+          @diagnostics << Diagnostic.new(code: "E0408", message: "`@lexer(ori)` is the only external lexer, and it needs `@backend(lr)`",
+                                         loc: lexer.loc, source: @source)
+        end
         check_backend(backend) if backend
         @parsers = {}
       end
 
       def lr? = @backend == "lr"
+
+      # "ori" when the grammar reads the tokens of Ori's own C lexer (@lexer(ori))
+      attr_reader :lexer
 
       def ir = @ir ||= IR.new(@analysis)
 
