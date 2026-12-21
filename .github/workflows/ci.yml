@@ -26,11 +26,28 @@ jobs:
       - run: bundle exec exe/ori test test/fixtures/ok/calc_grammar.ori
       - name: Check reference grammars
         run: |
-          bundle exec exe/ori grammar check --strict test/fixtures/lang/*.ori test/fixtures/lr/*.ori test/fixtures/ok/json.ori test/fixtures/v1/extends.ori
+          bundle exec exe/ori grammar check --strict test/fixtures/lang/*.ori test/fixtures/lr/*.ori test/fixtures/ok/json.ori test/fixtures/v1/extends.ori grammar/ori.ori
           bundle exec exe/ori grammar messages test/fixtures/lr/calc.ori
       - run: bundle exec rake build
       - run: bundle exec make check diagram asan
       - run: N=500 ruby tools/fuzz.rb
+
+  # Lrama master may break Ori before a release: a failure here is a notice, not a blocker.
+  lrama-master:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      LANG: C.UTF-8
+      LRAMA_REF: master
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: "4.0"
+      - run: bundle install
+      - run: bundle exec rake parser compile test
 
   lint:
     runs-on: ubuntu-latest

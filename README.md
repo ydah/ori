@@ -111,6 +111,45 @@ The server offers no suggestions when it cannot infer the type. Built-in functio
 
 Formatting a document in the editor returns a set of edits that produces the same result as `ori fmt`.
 
+`ori lsp FILE RULE` serves the language that a grammar defines instead, driven by annotations on its rules:
+`@fold`, `@highlight("type")`, `@symbol("kind")`, `@scope`, `@def(label)`, `@ref(label)`, and `@doc`.
+[Mini](test/fixtures/lang/mini.ori) is a small example, and `ori lsp grammar/ori.ori program` serves Ori itself from [its grammar](grammar/ori.ori).
+
+## Check, trace, and export grammars
+
+| Command | Result |
+| --- | --- |
+| `exe/ori grammar check test/fixtures/lr/calc.ori` | Checks a grammar as a PEG and, with Lrama, as a CFG, and prints counterexamples for conflicts |
+| `exe/ori trace test/fixtures/ok/json.ori document input.json` | Lists every rule the parse tried, in order, and what it matched |
+| `exe/ori playground` | Serves a page on `http://127.0.0.1:8000` that shows the syntax tree, diagnostics, and trace as you type |
+| `exe/ori grammar export orib test/fixtures/ok/json.ori out` | Writes the grammar for the C runtime; `tree-sitter`, `textmate`, and `diagram` are the other formats |
+
+## Choose a parsing backend
+
+Grammars parse as PEGs by default.
+`@backend(lr)` before `grammar` builds IELR(1) tables with Lrama and reports conflicts as errors unless a rule declares them with `@expect`.
+`@backend(gll)` keeps every parse of an ambiguous grammar; `@reject` and `@not_followed_by` narrow them, and input that stays ambiguous gets an `AMBIGUOUS` node and diagnostic E0920 that lists each reading.
+On a single rule, `@backend(gll)` makes only that rule generalized.
+See [the GLL examples](test/fixtures/v1/gll.ori).
+
+`parse_tree` returns a concrete syntax tree that keeps whitespace and comments, recovers from errors, and reparses incrementally after `edit`.
+Quotes such as `` Expr.expr`1 + ${x}` `` build and match trees, `rewrite` declarations transform them, `attr` declarations compute attributes on nodes, and `print()` turns them back into text.
+The [examples in test/fixtures/v1](test/fixtures/v1) show each of these features.
+
+## Use parsers outside Ruby
+
+The C runtime in [ext/ori/runtime.c](ext/ori/runtime.c) loads `.orib` files through the API in [ext/ori/ori.h](ext/ori/ori.h) and builds the same trees as `parse_tree`, within limits on steps, depth, memory, and stack.
+It runs no actions.
+`bundle exec rake wasm` builds it for WebAssembly with Emscripten; [wasm/ori.mjs](wasm/ori.mjs) is the JavaScript binding.
+
+```console
+$ bundle exec rake wasm
+$ node wasm/parse.mjs out/json_grammar.orib document < input.json
+{"tree":{"kind":"value","start":0,"end":16,"children":[...]},"diagnostics":[]}
+```
+
+The [language specification](docs/spec.md) describes Ori and its compatibility rules, and [docs/targets.md](docs/targets.md) reports progress toward the 1.0 targets.
+
 ## Develop Ori
 
 Ori's C extension uses the parser that Lrama generates from [parser.y](ext/ori/parser.y).
@@ -121,8 +160,11 @@ After type checking, the [compiler written in Ruby](lib/ori/interp/compiler.rb) 
 Ori compiles the rules in a `grammar` block into [grammar bytecode](lib/ori/peg/ir.rb) for the [PEG virtual machine](ext/ori/peg_vm.c).
 Ruby handles built-in functions, pattern matching, memoization of grammar rules, and diagnostics.
 
-Ori uses the [master branch of ruby/lrama](https://github.com/ruby/lrama/tree/master).
-To update Lrama locally, run `bundle update lrama --conservative` and regenerate the parser with `bundle exec rake -B parser`.
+Ori uses unreleased features of [ruby/lrama](https://github.com/ruby/lrama), so the `Gemfile` pins a commit of its master branch; CI also runs the tests on the latest master.
+To try another commit, set `LRAMA_REF` to it, run `bundle update lrama --conservative`, and regenerate the parser with `bundle exec rake -B parser`.
+
+[grammar/ori.ori](grammar/ori.ori) writes Ori's syntax as an Ori grammar, and `test/test_self_host.rb` checks that it builds the same trees as `parser.y`.
+Change both when you change the syntax.
 
 | Command | What to check |
 | --- | --- |
