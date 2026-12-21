@@ -22,13 +22,13 @@ class TestGrammarServer < Minitest::Test
     }
   MINI
 
-  def exchange(messages, encodings: nil, rule: "block", text: TEXT)
+  def exchange(messages, encodings: nil, rule: "block", text: TEXT, grammar: GRAMMAR)
     init = { id: 1, method: "initialize", params: { capabilities: { general: { positionEncodings: encodings }.compact } } }
     all = [init, { method: "initialized", params: {} },
            { method: "textDocument/didOpen", params: { textDocument: { uri: URI, version: 1, text: text } } },
            *messages, { id: 99, method: "shutdown" }, { method: "exit" }]
     input = all.map { body = JSON.generate(jsonrpc: "2.0", **_1); "Content-Length: #{body.bytesize}\r\n\r\n#{body}" }.join
-    output, err, status = Open3.capture3(RbConfig.ruby, File.expand_path("../exe/ori", __dir__), "lsp", GRAMMAR, rule, stdin_data: input)
+    output, err, status = Open3.capture3(RbConfig.ruby, File.expand_path("../exe/ori", __dir__), "lsp", grammar, rule, stdin_data: input)
     assert_predicate status, :success?, err
     io = StringIO.new(output.b)
     replies = []
@@ -107,5 +107,18 @@ class TestGrammarServer < Minitest::Test
     end
     assert_equal range(4, 10, 11), chain.first
     assert_equal({ start: at(0, 0), end: at(11, 0) }, chain.last)
+  end
+
+  def test_a_language_server_for_ori_from_its_grammar
+    text = "/// Adds one\nfn inc(x: Int) -> Int {\n  let y = x + 1\n  y\n}\n\nfn main() {\n  print(inc(2))\n}\n"
+    replies = exchange([
+      request(2, "documentSymbol"), request(3, "definition", position: at(7, 9)), request(4, "hover", position: at(7, 9)),
+      request(5, "references", position: at(1, 7), context: { includeDeclaration: true }), request(6, "foldingRange")
+    ], rule: "program", text: text, grammar: File.expand_path("../grammar/ori.ori", __dir__))
+    assert_equal %w[inc main], result(replies, 2).map { _1[:name] }
+    assert_equal range(1, 3, 6), result(replies, 3)[:range]
+    assert_equal "Adds one", result(replies, 4).dig(:contents, :value)
+    assert_equal [range(1, 7, 8), range(2, 10, 11)], result(replies, 5).map { _1[:range] }
+    assert_equal [{ startLine: 1, endLine: 4 }, { startLine: 6, endLine: 8 }], result(replies, 6)
   end
 end

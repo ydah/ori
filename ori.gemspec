@@ -11,7 +11,7 @@ Gem::Specification.new do |spec|
 
   # Ship parser.c and parser.h so users can install the gem without Lrama.
   # A newer timestamp on parser.y after extraction could trigger make's implicit Bison rule.
-  spec.files = Dir["lib/**/*.rb", "exe/*", "ext/ori/*.{c,h,def,rb}", "README.md"]
+  spec.files = Dir["lib/**/*.{rb,html}", "grammar/*.ori", "exe/*", "ext/ori/*.{c,h,def,rb}", "README.md"]
   spec.bindir = "exe"
   spec.executables = ["ori"]
   spec.require_paths = ["lib"]

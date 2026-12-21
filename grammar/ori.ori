@@ -53,21 +53,41 @@ fn either(l: Ast, r: Ast) -> Ast {
 @lexer(ori)
 pub grammar Ori {
   // ---- Tokens of the C lexer. Their bodies describe them; @lexer(ori) reads the C lexer instead.
+  // The annotations make the language server of `ori lsp grammar/ori.ori program`.
+  skip = (whitespace | comment)*
+  token whitespace = re"[ \t\r\n]+"
+  @doc @highlight("comment")
+  token comment = re"//[^\n]*" | "/*" re"([^*]|\*[^/])*" "*/"
   token lident: Ast = t:re"[a-z_][A-Za-z0-9_]*" => Leaf("ident", t)
+  @highlight("type")
   token uident: Ast = t:re"[A-Z][A-Za-z0-9_]*" => Leaf("const", t)
+  @highlight("decorator")
   token at_ident: Ast = "@" t:re"[a-z_]+" => Leaf("magic", t)
+  @highlight("number")
   token int_lit: Ast = t:re"[0-9]+" => Leaf("int", t)
+  @highlight("number")
   token float_lit: Ast = t:re"[0-9]+\.[0-9]+" => Leaf("float", t)
+  @highlight("string")
   token string_lit: Ast = "\"" t:re"[^\"]*" "\"" => Leaf("string", t)
+  @highlight("string")
   token char_lit: Ast = "'" t:re"[^']" "'" => Leaf("char", t)
+  @highlight("regexp")
   token regex_lit: Ast = "re\"" t:re"[^\"]*" "\"" => Leaf("regex", t)
+  @highlight("string")
   token str_head: Ast = "\"" t:re"[^\"$]*" "\${" => Leaf("string", t)
+  @highlight("string")
   token str_mid: Ast = "}" t:re"[^\"$]*" "\${" => Leaf("string", t)
+  @highlight("string")
   token str_tail: Ast = "}" t:re"[^\"$]*" "\"" => Leaf("string", t)
+  @highlight("label")
   token hash_label: Ast = "#" t:re"[A-Z][A-Za-z0-9_]*" => Leaf("const", t)
+  @highlight("string")
   token quote: Ast = "`" t:re"[^`$]*" "`" => Leaf("string", t)
+  @highlight("string")
   token quote_head: Ast = "`" t:re"[^`$]*" "\${" => Leaf("string", t)
+  @highlight("string")
   token quote_mid: Ast = "}" t:re"[^`$]*" "\${" => Leaf("string", t)
+  @highlight("string")
   token quote_tail: Ast = "}" t:re"[^`$]*" "`" => Leaf("string", t)
   token nl = re"\n"
 
@@ -113,12 +133,14 @@ pub grammar Ori {
   rule name: Ast = lident | uident
 
   // ---- Functions and methods
+  @def(n, "scope") @symbol("function")
   rule fn_decl: Ast =
-    "fn" n:fn_name vars:brackets1[type_param]? ps:args[param] result:("->" t:ty => t)? b:block
-  => node("fn_decl", [n, opt_list(vars), list(ps), opt(result), b])
-  rule fn_name: Ast =
-    | lident
-    | t:uident "." m:lident => node("method_name", [t, m])
+    | "fn" n:lident r:fn_rest => node("fn_decl", [n] + r)
+    | "fn" t:uident "." n:lident r:fn_rest => node("fn_decl", [node("method_name", [t, n])] + r)
+  @scope
+  rule fn_rest: List[Ast] =
+    vars:brackets1[type_param]? ps:args[param] result:("->" t:ty => t)? b:block => [opt_list(vars), list(ps), opt(result), b]
+  @def(i) @highlight("parameter")
   rule param: Ast = i:lident t:(":" t:ty => t)? => node("param", [i, opt(t)])
   rule type_param: Ast =
     | uident
@@ -128,10 +150,12 @@ pub grammar Ori {
     | l:type_bounds "+" t:type_path => l + [t]
 
   // ---- Type definitions
+  @def(n, "scope") @symbol("struct") @fold
   rule struct_decl: Ast =
     "struct" n:uident vars:brackets1[uident]? "{" fields:seq0[item_sep, field_decl] "}"
   => node("struct_decl", [n, opt_list(vars), list(fields)])
   rule field_decl: Ast = i:lident ":" t:ty => node("field_decl", [i, t])
+  @def(n, "scope") @symbol("enum") @fold
   rule enum_decl: Ast =
     "enum" n:uident vars:brackets1[uident]? "{" vs:seq0[item_sep, variant] "}"
   => node("enum_decl", [n, opt_list(vars), list(vs)])
@@ -141,10 +165,12 @@ pub grammar Ori {
   rule variant_field: Ast =
     | t:ty => node("variant_field", [Nil, t])
     | i:lident ":" t:ty => node("variant_field", [i, t])
+  @def(n, "scope") @symbol("class")
   rule type_decl: Ast =
     "type" n:uident vars:brackets1[uident]? "=" t:ty => node("type_decl", [n, opt_list(vars), t])
   rule test_decl: Ast = "test" s:string_lit b:block => node("test_decl", [s, b])
 
+  @def(n, "scope") @symbol("interface") @fold
   rule trait_decl: Ast =
     "trait" n:uident vars:brackets1[type_param]? "{" items:seq0[term+, trait_item] "}"
   => node("trait_decl", [n, opt_list(vars), list(items)])
@@ -154,6 +180,7 @@ pub grammar Ori {
   rule fn_sig: Ast =
     "fn" n:lident vars:brackets1[type_param]? ps:args[param] result:("->" t:ty => t)?
   => node("fn_sig", [n, opt_list(vars), list(ps), opt(result)])
+  @fold
   rule impl_decl: Ast =
     "impl" tr:ty "for" target:ty "{" fns:seq0[term+, fn_decl] "}" => node("impl_decl", [tr, target, list(fns)])
   rule attr_decl: Ast =
@@ -176,25 +203,31 @@ pub grammar Ori {
     | m:lident "." t:uident => node("type_name", [t, m])
 
   // ---- Blocks and statements
+  @scope @fold
   rule block: Ast = "{" items:seq0[term+, stmt] "}" => node("block", items)
 
   rule stmt: Ast =
     | let_decl
-    | "var" i:lident t:(":" t:ty => t)? "=" e:expr => node("var", [i, opt(t), e])
+    | var_stmt
     | target:expr op:assign_op value:expr => node("assign " + op, [target, value])
     | expr
     | "while" c:expr b:block => node("while", [c, b])
-    | "for" p:pattern "in" e:expr b:block => node("for", [p, e, b])
+    | for_stmt
     | "return" => node("return", [Nil])
     | "return" e:expr => node("return", [e])
     | "break" => node("break", [])
     | "continue" => node("continue", [])
+  @def(i)
+  rule var_stmt: Ast = "var" i:lident t:(":" t:ty => t)? "=" e:expr => node("var", [i, opt(t), e])
+  @scope
+  rule for_stmt: Ast = "for" p:pattern "in" e:expr b:block => node("for", [p, e, b])
   rule assign_op: String = "=" | "+=" | "-="
 
   // ---- Expressions, from the loosest operator to the tightest. A lambda fn(x) => e takes the
   // rest of the expression as its body, as %right "=>" does in parser.y, so it can only be the last
   // operand: each level has a form that ends in a lambda (_open) and one that does not.
   rule expr: Ast = pipe | pipe_open
+  @scope
   rule lambda_arrow: Ast = "fn" ps:args[param] "=>" body:expr => node("lambda", [list(ps), Nil, body])
   rule pipe: Ast =
     | l:pipe "|>" r:or => binary("|>")(l, r)
@@ -267,7 +300,7 @@ pub grammar Ori {
     | int_lit | float_lit | char_lit | string
     | "true" => Leaf("bool", "true")
     | "false" => Leaf("bool", "false")
-    | lident | uident | at_ident
+    | variable | uident | at_ident
     | "(" ")" => node("unit", [])
     | "(" e:expr ")" => e
     | "(" e:expr "," rest:seq0[",", expr] ")" => node("tuple", [e] + rest)
@@ -275,7 +308,10 @@ pub grammar Ori {
     | "[" ":" "]" => node("map_lit", [])
     | entries:brackets1[map_entry] => node("map_lit", entries)
     | block | if_expr | match_expr | lambda | quote_lit
+  @ref(i)
+  rule variable: Ast = i:lident => i
   rule map_entry: Ast = k:expr ":" v:expr => node("map_entry", [k, v])
+  @scope
   rule lambda: Ast =
     "fn" ps:args[param] t:("->" t:ty => t)? b:block => node("lambda", [list(ps), opt(t), b])
   rule string: Ast =
@@ -300,8 +336,10 @@ pub grammar Ori {
     | "if" c:expr b:block => node("if", [c, b, Nil])
     | "if" c:expr b:block "else" e:block => node("if", [c, b, e])
     | "if" c:expr b:block "else" e:if_expr => node("if", [c, b, e])
+  @fold
   rule match_expr: Ast =
     "match" e:expr "{" arms:seq0[item_sep, match_arm] "}" => node("match", [e, list(arms)])
+  @scope
   rule match_arm: Ast =
     | p:pattern "=>" e:expr => node("arm", [p, Nil, e])
     | p:pattern "if" g:expr "=>" e:expr => node("arm", [p, g, e])
@@ -315,7 +353,7 @@ pub grammar Ori {
     | l:pattern_alt "|" r:pattern_primary => either(l, r)
   rule pattern_primary: Ast =
     | "_" => node("pat_wild", [])
-    | i:lident => node("pat_bind", [i])
+    | binder
     | l:literal_pat => node("pat_lit", [l])
     | a:char_lit ".." b:char_lit => node("pat_range", [a, b])
     | c:ctor_path => node("pat_ctor", [c, Nil])
@@ -327,6 +365,8 @@ pub grammar Ori {
     | quote_pat
     | i:lident q:quote_pat => node("quote_rule", [i, q])
     | c:ctor_path "." i:lident q:quote_pat => node("quote_rule", [node("member", [c, i]), q])
+  @def(i)
+  rule binder: Ast = i:lident => node("pat_bind", [i])
   rule literal_pat: Ast =
     | int_lit | float_lit | string_lit | char_lit
     | "-" n:int_lit => negative(n)
@@ -346,6 +386,7 @@ pub grammar Ori {
     | ".." i:lident => node("pat_rest", [i])
 
   // ---- Grammars
+  @def(n, "scope") @symbol("class") @scope @fold
   rule grammar_decl: Ast =
     | "grammar" n:uident "{" items:many[grammar_item] "}" => node("grammar_decl", [n, list(items), Nil])
     | "grammar" n:uident "extends" p:uident "{" items:many[grammar_item] "}" => node("grammar_decl", [n, list(items), p])
@@ -353,9 +394,11 @@ pub grammar Ori {
     | h:rule_head "=" c:peg_choice => path_push(h, c)
     | "skip" "=" c:peg_choice => node("skip_decl", [c])
   rule rule_head: Ast =
-    attrs:many[attribute] p:pub_opt o:override_opt k:rule_kind i:lident
+    attrs:many[attribute] p:pub_opt o:override_opt k:rule_kind i:rule_name
   ps:brackets1[lident]? result:(":" t:ty => t)?
   => node("rule_decl " + k, [list(attrs + o), p, i, opt_list(ps), opt(result)])
+  @def(i, "scope") @symbol("function") @highlight("function")
+  rule rule_name: Ast = i:lident => i
   rule rule_kind: String = "rule" | "token"
   rule override_opt: List[Ast] =
     | () => []
@@ -373,6 +416,7 @@ pub grammar Ori {
   rule peg_alts: Ast =
     | a:peg_alt => node("peg_choice", [a])
     | l:peg_alts "|" a:peg_alt => path_push(l, a)
+  @scope
   rule peg_alt: Ast =
     | s:peg_seq => node("peg_alt", [s, Nil])
     | s:peg_seq "=>" e:expr => node("peg_alt", [s, e])
@@ -389,7 +433,9 @@ pub grammar Ori {
     | "!" e:peg_labeled => node("peg_not", [e])
   rule peg_labeled: Ast =
     | peg_postfix
-    | l:lident ":" e:peg_postfix => node("peg_label", [l, e])
+    | l:label_name ":" e:peg_postfix => node("peg_label", [l, e])
+  @def(i)
+  rule label_name: Ast = i:lident => i
   rule peg_postfix: Ast =
     | peg_primary
     | e:peg_primary "*" => node("peg_star", [e])
@@ -400,12 +446,15 @@ pub grammar Ori {
     | c:char_lit => node("peg_char", [c])
     | a:char_lit ".." b:char_lit => node("peg_range", [a, b])
     | r:regex_lit => node("peg_regex", [r])
-    | i:lident => node("peg_ref", [i, Nil])
-    | i:lident xs:brackets1[peg_choice] => node("peg_ref", [i, list(xs)])
+    | rule_ref
     | "(" c:peg_choice ")" => c
     | "(" ")" => node("peg_empty", [])
     | "^" => node("peg_cut", [])
     | "precedence" atom:peg_primary "{" levels:seq0[term+, prec_level] "}" => node("peg_prec", [atom, list(levels)])
+  @ref(i)
+  rule rule_ref: Ast =
+    | i:lident => node("peg_ref", [i, Nil])
+    | i:lident xs:brackets1[peg_choice] => node("peg_ref", [i, list(xs)])
   rule prec_level: Ast = k:lident ops:seq1[",", prec_op] => node("prec_level", [k, list(ops)])
   rule prec_op: Ast = p:peg_primary "=>" e:expr => node("prec_op", [p, e])
 }

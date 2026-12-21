@@ -717,9 +717,17 @@ module Ori
 
       private
 
+      # Whitespace and comments between tokens, as the grammar's whitespace and comment tokens
       def trivia(from, to)
-        return [] unless to > from
-        [[:trivia, @text.byteslice(from...to).match?(/\A\s+\z/) ? "whitespace" : "trivia", to - from]]
+        gap = @text.byteslice(from...to)
+        gap.enum_for(:scan, %r{\s+|//[^\n]*|(?<c>/\*(?:[^*/]|\*(?!/)|/(?!\*)|\g<c>)*\*/)|.}m).map do
+          piece = Regexp.last_match[0]
+          kind = if piece.match?(/\A\s/) then "whitespace"
+                 elsif piece.start_with?("//", "/*") then "comment"
+                 else "trivia"
+                 end
+          [:trivia, kind, piece.bytesize]
+        end
       end
     end
   end
