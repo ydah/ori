@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ori playground</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --muted: #888; --error: #d33; }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; display: grid; grid-template-columns: 1fr 1fr; height: 100vh; }
+  section { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 10px 12px 4px; }
+  textarea, pre { font: 13px/1.45 ui-monospace, monospace; margin: 0 12px 8px; padding: 8px; border: 1px solid var(--line); border-radius: 4px; }
+  textarea { resize: none; background: transparent; color: inherit; }
+  #source { flex: 3; }
+  #input { flex: 1; }
+  pre { overflow: auto; flex: 1; white-space: pre; }
+  #diagnostics { flex: 0 0 auto; max-height: 20vh; color: var(--error); white-space: pre-wrap; }
+  label { margin: 0 12px; display: flex; gap: 8px; align-items: center; }
+  input { font: inherit; padding: 2px 6px; }
+  .muted { color: var(--muted); }
+</style>
+</head>
+<body>
+<section>
+  <h2>Ori code with a grammar</h2>
+  <textarea id="source" spellcheck="false">pub grammar Calc {
+  skip = re"[ \t\n]*"
+
+  pub rule expr: Int =
+    | l:expr "+" r:term => l + r
+    | term
+  rule term: Int =
+    | l:term "*" r:atom => l * r
+    | atom
+  rule atom: Int = n:re"[0-9]+" => n.to_int() | "(" e:expr ")" => e
+}</textarea>
+  <label>Rule <input id="rule" value="expr"></label>
+  <h2>Input</h2>
+  <textarea id="input" spellcheck="false">1 + 2 * (3 + 4)</textarea>
+</section>
+<section>
+  <h2>Diagnostics</h2>
+  <pre id="diagnostics"></pre>
+  <h2>Syntax tree</h2>
+  <pre id="tree"></pre>
+  <h2>Trace</h2>
+  <pre id="trace"></pre>
+</section>
+<script>
+const $ = (id) => document.getElementById(id);
+
+function tree(node, depth = 0) {
+  const pad = "  ".repeat(depth);
+  const span = `${node.start}..${node.end}`;
+  if (!node.children) return `${pad}${node.kind} ${JSON.stringify(node.text)} <span class="muted">${span}</span>\n`;
+  return `${pad}${node.kind} <span class="muted">${span}</span>\n` + node.children.map((c) => tree(c, depth + 1)).join("");
+}
+
+function trace(events) {
+  return events.map((e) => {
+    const where = e.end === undefined ? `@${e.pos}` : `@${e.pos}..${e.end}`;
+    return `${"  ".repeat(e.depth ?? 0)}${e.event} ${e.rule ?? e.label ?? e.message ?? ""} ${where}`;
+  }).join("\n");
+}
+
+const escape = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+
+let pending;
+async function run() {
+  const body = JSON.stringify({ source: $("source").value, rule: $("rule").value, input: $("input").value });
+  const result = await (await fetch("/parse", { method: "POST", body })).json();
+  $("diagnostics").textContent = (result.diagnostics || [])
+    .map((d) => `${d.code ?? "error"}${d.start === undefined ? "" : ` at ${d.start}`}: ${d.message}`).join("\n") || "none";
+  $("tree").innerHTML = result.tree ? tree(JSON.parse(escape(JSON.stringify(result.tree)))) : "";
+  $("trace").textContent = result.trace ? trace(result.trace) : "";
+}
+
+for (const id of ["source", "rule", "input"]) {
+  $(id).addEventListener("input", () => { clearTimeout(pending); pending = setTimeout(run, 250); });
+}
+run();
+</script>
+</body>
+</html>

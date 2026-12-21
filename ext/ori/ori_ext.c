@@ -43,7 +43,7 @@ static VALUE native_parse(VALUE self, VALUE src) {
   src = rb_str_export_to_enc(StringValue(src), rb_utf8_encoding());
   ori_parser p;
   ori_parser_init(&p, RSTRING_PTR(src), (int)RSTRING_LEN(src));
-  ori_parse(&p);
+  ori_parse_source(&p);
 
   VALUE ast = convert(p.root);
   VALUE diags = rb_ary_new_capa(p.ndiags);
@@ -78,6 +78,7 @@ static VALUE token_spans(VALUE self, VALUE src) {
 
 void ori_init_peg_vm(VALUE native);
 void ori_init_regex(VALUE native);
+void ori_init_runtime(VALUE native);
 void ori_init_vm(VALUE native);
 
 RUBY_FUNC_EXPORTED void Init_ori_ext(void) {
@@ -86,6 +87,7 @@ RUBY_FUNC_EXPORTED void Init_ori_ext(void) {
   VALUE mNative = rb_define_module_under(mOri, "Native");
   ori_init_peg_vm(mNative);
   ori_init_regex(mNative);
+  ori_init_runtime(mNative);
   ori_init_vm(mNative);
   cNode = rb_const_get(mAST, rb_intern("Node"));
   rb_gc_register_mark_object(cNode);

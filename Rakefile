@@ -39,4 +39,15 @@ task build: :compile
 
 Minitest::TestTask.create
 
+RUNTIME_SOURCES = %W[#{EXT_DIR}/runtime.c #{EXT_DIR}/regex.c wasm/ori_json.c].freeze
+
+desc "Build the C runtime to WebAssembly as wasm/build/ori_runtime.mjs (needs Emscripten)"
+task :wasm do
+  mkdir_p "wasm/build"
+  exports = %w[_ori_load _ori_load_error _ori_parse_json _ori_grammar_free _malloc _free].join(",")
+  sh "emcc", "-O2", "-std=c11", *RUNTIME_SOURCES, "-o", "wasm/build/ori_runtime.mjs",
+     "-sMODULARIZE=1", "-sEXPORT_ES6=1", "-sALLOW_MEMORY_GROWTH=1", "-sSTACK_SIZE=1MB", "-sENVIRONMENT=web,node",
+     "-sEXPORTED_FUNCTIONS=#{exports}", "-sEXPORTED_RUNTIME_METHODS=UTF8ToString,stringToNewUTF8,HEAPU8"
+end
+
 task default: %i[compile test]

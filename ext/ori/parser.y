@@ -567,7 +567,7 @@ void ori_yyerror(ORI_YYLTYPE *lloc, ori_parser *p, const char *msg) {
   ori_diag_add(p, *lloc, "E0100", "%s", msg);
 }
 
-int ori_parse(ori_parser *p) {
+int ori_parse_source(ori_parser *p) {
   return ori_yyparse(p);
 }
 

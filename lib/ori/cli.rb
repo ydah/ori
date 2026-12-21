@@ -20,10 +20,12 @@ module Ori
         lsp                            Start the language server over stdin and stdout
         lsp FILE RULE                  Serve the language of a grammar's public rule, from its annotations
         trace [--json] FILE RULE INPUT Show every rule a parse of INPUT tried, in order
+        playground [--port N]          Try grammars in the browser: syntax tree, diagnostics and trace
         grammar check [--strict] [--json] [--emit-y] [--ll1] FILE...
                                        Check grammars as PEGs and, with Lrama, as CFGs
-        grammar export (tree-sitter|textmate|diagram) FILE DIR
-                                       Write grammars as tree-sitter or TextMate grammars, or as railroad diagrams
+        grammar export (tree-sitter|textmate|diagram|orib) FILE DIR
+                                       Write grammars as tree-sitter or TextMate grammars, railroad diagrams,
+                                       or .orib files for the C runtime
         grammar messages [--update] FILE
                                        Check the .messages file of @backend(lr) grammars
     TEXT
@@ -35,6 +37,10 @@ module Ori
         return LSP.new.run
       end
       return grammar_server(*args) if cmd == "lsp" && args.size == 2
+      if cmd == "playground" && (args.empty? || (args.size == 2 && args.first == "--port"))
+        require_relative "playground"
+        return Playground.serve(Integer(args.fetch(1, "8000")))
+      end
       if cmd == "trace"
         json = !args.delete("--json").nil?
         return trace(*args, json: json) if args.size == 3

@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
     free(src);
     return status;
   }
-  int rc = ori_parse(&p);
+  int rc = ori_parse_source(&p);
   if (!quiet && p.root) ori_dump(p.root, 0, stdout);
   for (int i = 0; i < p.ndiags; i++) {
     int line, col;

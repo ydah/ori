@@ -71,7 +71,7 @@ typedef struct ori_parser {
 
 void  ori_parser_init(ori_parser *p, const char *src, int len);
 void  ori_parser_free(ori_parser *p);
-int   ori_parse(ori_parser *p);   /* Returns 0 on success. */
+int   ori_parse_source(ori_parser *p);   /* Returns 0 on success. */
 void  ori_lexer_close_bracket(ori_parser *p);
 const char *ori_token_name(int token);
 void *ori_alloc(ori_parser *p, size_t size);

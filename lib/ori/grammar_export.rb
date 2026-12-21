@@ -11,7 +11,7 @@ module Ori
   #   textmate     a .tmLanguage.json from the token rules marked @highlight
   #   diagram      HTML railroad diagrams of the CFG reading, drawn by Lrama
   module GrammarExport
-    FORMATS = %w[tree-sitter textmate diagram].freeze
+    FORMATS = %w[tree-sitter textmate diagram orib].freeze
     TEXTMATE_SCOPES = {
       "comment" => "comment.line", "keyword" => "keyword.control", "number" => "constant.numeric",
       "string" => "string.quoted", "variable" => "variable.other", "type" => "entity.name.type",
@@ -29,10 +29,11 @@ module Ori
       result = Resolve.link(Parser.parse(File.read(path, encoding: "UTF-8"), path: path))
       result.diagnostics.each { warn _1.render }
       return 1 unless result.success?
-      grammars = result.ast.children.map(&:decl).select { _1.type == :grammar_decl && !_1.loc.is_a?(Source::Location) }
+      nodes = result.ast.children.select { _1.decl.type == :grammar_decl && !_1.decl.loc.is_a?(Source::Location) }
       status = 0
-      grammars.each do |decl|
-        files, notes = export(format, decl)
+      nodes.each do |node|
+        decl = node.decl
+        files, notes = format == "orib" ? orib(node, result.source) : export(format, decl)
         files.each do |name, content|
           file = File.join(dir, name)
           FileUtils.mkdir_p(File.dirname(file))
@@ -56,6 +57,17 @@ module Ori
       when "textmate" then TextMate.new(decl).files
       else diagram(decl)
       end
+    end
+
+    # The PEG programs for the C runtime (ext/ori/ori.h)
+    def orib(node, source)
+      require_relative "peg/orib"
+      grammar = PEG::Grammar.new(node.decl, source, attributes: node.attributes)
+      raise Error, "the C runtime runs PEG grammars, not @backend(lr) ones" if grammar.lr?
+      raise Error, grammar.diagnostics.first.message unless grammar.diagnostics.empty?
+      [{ "#{snake(node.decl[0].value)}.orib" => PEG::Orib.dump(grammar.ir) }, []]
+    rescue PEG::Orib::Error => e
+      raise Error, e.message
     end
 
     def diagram(decl)
