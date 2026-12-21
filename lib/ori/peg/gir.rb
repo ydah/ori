@@ -8,7 +8,7 @@ module Ori
     #   inherit: after linking, copies the rules of parent grammars into grammars that use `extends`.
     module GIR
       KNOWN_ATTRIBUTES = %w[memo override expect word doc manual_recovery highlight symbol fold scope def ref
-                            backend tight].freeze
+                            backend tight reject not_followed_by].freeze
       LEVEL_KINDS = %w[left right nonassoc prefix postfix].freeze
 
       module_function

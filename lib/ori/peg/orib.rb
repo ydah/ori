@@ -34,6 +34,7 @@ module Ori
 
         def bytes
           rules = @ir.rules.map do |name, rule|
+            raise Error, "the C runtime does not run @backend(gll) rules such as `#{name}`" if rule.gll
             program = program(rule.body, rule.params)
             flags = (rule.token ? 1 : 0) | (rule.memo ? 2 : 0) | (rule.recursive ? 4 : 0)
             [string(name), program, rule.params.size].pack("V3") + [flags].pack("C")

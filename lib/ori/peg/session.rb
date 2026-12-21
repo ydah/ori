@@ -15,11 +15,14 @@ module Ori
     end
 
     class Session
-      attr_reader :text, :diagnostics, :events, :steps, :reused
+      attr_reader :text, :diagnostics, :events, :steps, :reused, :source
       attr_writer :holes
 
       # The memo table of the first attempt, which an edit can carry into the next parse
       def memo = @first_memo || @memo
+
+      # The columns of the enclosing indent[...] blocks, innermost last, with where each starts
+      def columns = @layout
 
       # With tree: true the session also records events for the lossless syntax tree.
       # reference: true runs the Ruby machine instead of the C one.
@@ -131,6 +134,7 @@ module Ori
         return layout(name, pos, args.first, skipping) if name == "indent" || name == "align"
 
         rule = @ir.rules.fetch(name)
+        return (@gll ||= GLL.new(self, @ir)).parse(name, pos, skipping) if rule.gll
         frame = IR::Frame.new(rule.params.zip(args).to_h, skipping && !rule.token, {})
         return run_rule(rule, pos, frame) { memoized(name, rule, pos, args, skipping, frame) } if rule.memo || @memo_all
         run_rule(rule, pos, frame) { @vm.peg_run(self, rule.body, pos, frame) }

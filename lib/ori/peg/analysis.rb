@@ -16,6 +16,8 @@ module Ori
       LAYOUT = %w[indent align].freeze
       BUILTINS = (%w[any eof] + LAYOUT).freeze
       attr_reader :diagnostics, :rules, :skip, :left_recursive, :regexes
+      # Rules parsed with GLL when called from PEG: those marked @backend(gll), or all with a GLL grammar
+      attr_reader :gll
 
       # Automatic recovery for an element that must follow a literal used only once in the grammar
       # (sync lists the literals that can follow, and :eof for the end of the input.) A repetition
@@ -23,7 +25,7 @@ module Ori
       AutoLabel = Data.define(:message, :sync, :opener, :missing, :repeat)
       CLOSERS = { ")" => "(", "]" => "[", "}" => "{" }.freeze
 
-      def initialize(declaration, source)
+      def initialize(declaration, source, gll: false)
         @source = source
         @diagnostics = []
         @rules = {}
@@ -45,11 +47,13 @@ module Ori
             report("E0408", attr, "`@memo` takes no arguments") if attr[0].value == "memo" && attr[1]
           end
           @word ||= word_regex(rule) if rule[0].children.any? { _1[0].value == "word" }
+          check_gll_attributes(rule)
           params = (rule[3]&.children || []).map(&:value)
           report("E0405", rule[3], "duplicate rule parameter") if params.uniq != params
           inspect_expression(rule[5], name, params)
         end
         inspect_expression(@skip, nil, []) if @skip
+        @gll = @rules.select { |_, rule| rule.op != :token && (gll || backend(rule) == "gll") }.keys
         check_recursion
         warn_unused
         check_keywords
@@ -86,6 +90,24 @@ module Ori
       end
 
       private
+
+      def backend(rule) = rule[0].children.find { _1[0].value == "backend" }&.[](1)&.children&.first&.value
+
+      def check_gll_attributes(rule)
+        rule[0].children.each do |attr|
+          args = attr[1]&.children || []
+          case attr[0].value
+          when "backend"
+            report("E0408", attr, "a rule takes `@backend(gll)`; put other backends on the grammar") unless args.size == 1 && args[0].value == "gll"
+          when "reject", "not_followed_by"
+            report("E0408", attr, "`@#{attr[0].value}` takes rule names and string literals") if args.empty?
+            args.each do |arg|
+              next if arg.type == :string
+              report("E0401", arg, "undefined rule `#{arg.value}`") unless arg.type == :ident && @rules.key?(arg.value)
+            end
+          end
+        end
+      end
 
       def report(code, node, message)
         @diagnostics << Diagnostic.new(code: code, message: message, loc: node.loc, source: @source)
@@ -423,7 +445,11 @@ module Ori
         end
         @empty_loops.each_key { report("E0402", _1, "cannot repeat an expression that matches empty input") }
         @left_recursive = graph.keys.select { graph[_1].delete(_1) }
+        # GLL handles any left recursion in the rules it runs.
+        generalized = @gll.dup
+        generalized.each { |name| generalized.concat(@references[name].reject { generalized.include?(_1) || @rules[_1].op == :token }) }
         graph.each_key do |name|
+          next if generalized.include?(name)
           reachable = graph[name].dup
           reachable.each { |ref| reachable.concat(graph[ref] - reachable) }
           report("E0420", @rules[name][2], "indirect left recursion in rule `#{name}`") if reachable.include?(name)

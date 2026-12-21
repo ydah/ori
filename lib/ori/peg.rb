@@ -4,6 +4,7 @@ require_relative "peg/analysis"
 require_relative "peg/gir"
 require_relative "peg/ir"
 require_relative "peg/session"
+require_relative "peg/gll"
 require_relative "peg/reference_vm"
 require_relative "cst"
 require_relative "lr"
@@ -27,11 +28,11 @@ module Ori
       def initialize(declaration, source, interp = nil, attributes: [])
         @declaration = declaration
         @source = source
-        @analysis = Analysis.new(declaration, source)
-        @diagnostics = @analysis.diagnostics
-        @interp = interp
         backend = attributes.find { _1[0].value == "backend" }
         @backend = backend&.[](1)&.children&.first&.then { _1.type == :ident ? _1.value : _1.value.to_s }
+        @analysis = Analysis.new(declaration, source, gll: @backend == "gll")
+        @diagnostics = @analysis.diagnostics
+        @interp = interp
         check_backend(backend) if backend
         @parsers = {}
       end
@@ -61,8 +62,8 @@ module Ori
       private
 
       def check_backend(attr)
-        unless %w[peg lr].include?(@backend)
-          return @diagnostics << Diagnostic.new(code: "E0408", message: "expected `@backend(peg)` or `@backend(lr)`", loc: attr.loc, source: @source)
+        unless %w[peg lr gll].include?(@backend)
+          return @diagnostics << Diagnostic.new(code: "E0408", message: "expected `@backend(peg)`, `@backend(lr)` or `@backend(gll)`", loc: attr.loc, source: @source)
         end
         return unless lr? && @diagnostics.none? { _1.severity == :error }
         @analysis.rules.each_value do |rule|

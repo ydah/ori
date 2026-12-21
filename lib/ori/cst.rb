@@ -152,7 +152,7 @@ module Ori
         return draft unless draft.is_a?(Draft)
         children = draft.children.map { green(_1) }
         # A rule that only passes another node through does not get a node of its own.
-        return children.first if children.one? && !children.first.token? && draft.kind != "ERROR"
+        return children.first if children.one? && !children.first.token? && !%w[ERROR AMBIGUOUS].include?(draft.kind)
         kind = draft.kind.sub(/__\w+\z/, "")
         @nodes[[kind, children.map(&:object_id)]] ||= GreenNode.new(kind, children.sum(&:width), children)
       end

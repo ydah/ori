@@ -18,7 +18,7 @@ class TestLang < Minitest::Test
     end
   end
 
-  (Dir[File.expand_path("fixtures/lang/*.ori", __dir__)] + [File.expand_path("fixtures/v1/roundtrip.ori", __dir__)]).each do |path|
+  (Dir[File.expand_path("fixtures/lang/*.ori", __dir__)] + %w[roundtrip gll].map { File.expand_path("fixtures/v1/#{_1}.ori", __dir__) }).each do |path|
     define_method("test_ori_test_#{File.basename(path, '.ori')}") do
       out, err = capture_io { assert_equal 0, Ori::CLI.start(["test", path]) }
       assert_match(/^0 of /, out, err)

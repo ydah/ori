@@ -39,7 +39,7 @@ class TestRuntime < Minitest::Test
 
   def inputs(grammar, rule, random)
     printer = Ori::PEG::Printer.new(grammar)
-    printed = 15.times.filter_map { printer.print(printer.generate(rule, 4, random), rule) rescue nil } # rubocop:disable Style/RescueModifier
+    printed = 15.times.filter_map { printer.print(printer.generate(rule, 4, random), rule) rescue nil }
     mutated = printed.reject(&:empty?).map do |text|
       text.dup.tap { |m| random.rand(2).zero? ? m[random.rand(m.size)] = "" : m.insert(random.rand(m.size), "(+x;\"]"[random.rand(6)]) }
     end

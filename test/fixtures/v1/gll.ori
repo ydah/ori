@@ -1,0 +1,78 @@
+// Generalized parsing: @backend(gll) accepts any context-free grammar, left recursion and
+// ambiguity included, and declarations narrow what is ambiguous.
+pub enum E {
+  Num(Int)
+  Add(E, E)
+}
+
+@backend(gll)
+pub grammar Ambiguous {
+  skip = re"[ ]*"
+
+  pub rule expr: E =
+    | l:expr "+" r:expr => Add(l, r)
+    | n:re"[0-9]+" => Num(n.to_int())
+}
+
+@backend(gll)
+pub grammar Leftmost {
+  skip = re"[ ]*"
+
+  pub rule expr: E =
+    | l:expr "+" r:num => Add(l, r)
+    | num
+  rule num: E = n:re"[0-9]+" => Num(n.to_int())
+}
+
+@backend(gll)
+pub grammar Keywords {
+  skip = re"[ ]*"
+
+  pub rule stmt: String =
+    | "if" x:name => "if " + x
+    | x:name y:name => x + ", " + y
+  @reject("if") rule name: String = n:re"[a-z]+" => n
+}
+
+@backend(gll)
+pub grammar Words {
+  pub rule words: List[String] = ws:(w:word " "? => w)* => ws
+  @not_followed_by(letter) rule word: String = cs:letter+ => cs.join("")
+  token letter = re"[a-z]"
+}
+
+// GLL for one rule; the rest of the grammar stays PEG.
+pub grammar Mixed {
+  skip = re"[ ]*"
+
+  pub rule stmt: E = "let" e:sum ";" => e
+  @backend(gll) rule sum: E =
+    | l:sum "+" r:sum => Add(l, r)
+    | n:re"[0-9]+" => Num(n.to_int())
+}
+
+test "parses left recursion" {
+  assert_eq(Leftmost.expr.parse("1 + 2 + 3")?, Add(Add(Num(1), Num(2)), Num(3)))
+}
+
+test "lists every interpretation of an ambiguous input" {
+  let message = Ambiguous.expr.parse("1 + 2 + 3").unwrap_err().render()
+  assert(message.contains("rule `expr` has 2 interpretations here"))
+  assert(message.contains("interpretation 1: (expr (expr 1 + 2) + 3)"))
+  assert(message.contains("interpretation 2: (expr 1 + (expr 2 + 3))"))
+}
+
+test "rejects spans that another rule matches" {
+  assert_eq(Keywords.stmt.parse("if x")?, "if x")
+  assert_eq(Keywords.stmt.parse("a b")?, "a, b")
+}
+
+test "drops spans followed by a letter" {
+  assert_eq(Words.words.parse("ab cd")?, ["ab", "cd"])
+  assert_eq(Words.words.parse("abc")?, ["abc"])
+}
+
+test "runs GLL rules from a PEG grammar" {
+  assert_eq(Mixed.stmt.parse("let 1;")?, Num(1))
+  assert(Mixed.stmt.parse("let 1 + 2 + 3;").unwrap_err().render().contains("2 interpretations"))
+}

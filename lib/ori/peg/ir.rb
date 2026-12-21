@@ -3,7 +3,7 @@
 module Ori
   module PEG
     class IR
-      Rule = Data.define(:params, :token, :recursive, :memo, :body)
+      Rule = Data.define(:params, :token, :recursive, :memo, :body, :gll)
       Frame = Struct.new(:args, :skip, :labels, :cut) do
         def branch = Frame.new(args, skip, {})
       end
@@ -16,7 +16,7 @@ module Ori
       end
       attr_reader :rules, :skip
 
-      attr_reader :word
+      attr_reader :word, :analysis
 
       # Whether a failed parse can be repeated with automatic recovery
       def recovers? = !@auto.empty?
@@ -36,7 +36,7 @@ module Ori
         @analysis = analysis
         @word = analysis.word_pattern
         @auto = analysis.auto_labels
-        @incremental = analysis.rules.values.all? { IR.position_free?(_1) }
+        @incremental = analysis.gll.empty? && analysis.rules.values.all? { IR.position_free?(_1) }
         @coverage = PEG.coverage
         @skip = compile(analysis.skip) if analysis.skip
         @rules = analysis.rules.transform_values do |rule|
@@ -44,7 +44,7 @@ module Ori
           recursive = analysis.left_recursive.include?(rule[2].value)
           token = rule.op == :token
           memo = recursive || rule[0].children.any? { _1[0].value == "memo" }
-          Rule.new(params, token, recursive, memo, compile(rule[5], token, rule))
+          Rule.new(params, token, recursive, memo, compile(rule[5], token, rule), analysis.gll.include?(rule[2].value))
         end
       end
 
